@@ -1,0 +1,2593 @@
+name: Build zx IDE APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-zx-ide:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+
+      - name: Ensure Android SDK 35
+        run: |
+          SDK_MANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDK_MANAGER" ]; then
+            yes | "$SDK_MANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDK_MANAGER" "platforms;android-35" "build-tools;35.0.0"
+          fi
+
+      - name: Generate Project Structure and Gradle Config
+        run: |
+          mkdir -p app/src/main/java/com/zxide/app
+          mkdir -p app/src/main/res/values
+          mkdir -p app/src/main/res/drawable
+          mkdir -p app/src/main/res/xml
+
+          cat << 'EOF' > settings.gradle.kts
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "zxIDE"
+          include(":app")
+          EOF
+
+          cat << 'EOF' > build.gradle.kts
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+          }
+          EOF
+
+          cat << 'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          android.nonTransitiveRClass=true
+          EOF
+
+          cat << 'EOF' > app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("org.jetbrains.kotlin.plugin.compose")
+          }
+
+          android {
+              namespace = "com.zxide.app"
+              compileSdk = 35
+
+              defaultConfig {
+                  applicationId = "com.zxide.app"
+                  minSdk = 24
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0.0"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+
+              buildFeatures {
+                  compose = true
+              }
+          }
+
+          dependencies {
+              val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
+              implementation(composeBom)
+              implementation("androidx.core:core-ktx:1.15.0")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+              implementation("androidx.activity:activity-compose:1.9.3")
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.ui:ui-graphics")
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.compose.material:material-icons-extended")
+          }
+          EOF
+
+      - name: Generate Android Manifest and Resources
+        run: |
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+              <application
+                  android:allowBackup="true"
+                  android:icon="@drawable/ic_launcher"
+                  android:label="@string/app_name"
+                  android:roundIcon="@drawable/ic_launcher"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.ZxIde"
+                  android:usesCleartextTraffic="true">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <provider
+                      android:name="androidx.core.content.FileProvider"
+                      android:authorities="${applicationId}.provider"
+                      android:exported="false"
+                      android:grantUriPermissions="true">
+                      <meta-data
+                          android:name="android.support.FILE_PROVIDER_PATHS"
+                          android:resource="@xml/file_paths" />
+                  </provider>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/xml/file_paths.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths xmlns:android="http://schemas.android.com/apk/res/android">
+              <cache-path name="apk_cache" path="." />
+              <files-path name="apk_files" path="." />
+          </paths>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/values/strings.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">zx IDE</string>
+          </resources>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/values/themes.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="Theme.ZxIde" parent="android:Theme.Material.NoActionBar">
+                  <item name="android:statusBarColor">#060913</item>
+                  <item name="android:navigationBarColor">#060913</item>
+                  <item name="android:windowBackground">#060913</item>
+              </style>
+          </resources>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/drawable/ic_launcher.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path android:fillColor="#060913" android:pathData="M0,0h108v108h-108z" />
+              <path android:fillColor="#0F172A" android:pathData="M14,14h80v80h-80z" />
+              <path android:fillColor="#38BDF8" android:pathData="M26,34 L62,34 L34,70 L62,70 L62,78 L24,78 L52,42 L26,42 Z" />
+              <path android:fillColor="#22D3EE" android:pathData="M66,34 L75,34 L82,50 L89,34 L98,34 L86,56 L98,78 L89,78 L82,62 L75,78 L66,78 L78,56 Z" />
+          </vector>
+          EOF
+
+      - name: Generate Models and Termux API Client
+        run: |
+          cat << 'EOF' > app/src/main/java/com/zxide/app/Models.kt
+          package com.zxide.app
+
+          import org.json.JSONArray
+          import org.json.JSONObject
+
+          data class ToolchainInfo(
+              val compileSdk: Int = 35,
+              val androidJar: Boolean = false,
+              val aapt2: Boolean = false,
+              val zipalign: Boolean = false,
+              val javac: Boolean = false,
+              val kotlinc: Boolean = false,
+              val kotlinStdlib: Boolean = false,
+              val d8: Boolean = false,
+              val apksigner: Boolean = false,
+              val keystore: Boolean = false
+          )
+
+          data class VerifyResult(
+              val ok: Boolean,
+              val verified: Boolean,
+              val ready: Boolean,
+              val error: String = "",
+              val toolchain: ToolchainInfo = ToolchainInfo()
+          )
+
+          data class ProjectMeta(
+              val id: String,
+              val appName: String,
+              val packageName: String,
+              val versionName: String,
+              val versionCode: Int,
+              val language: String,
+              val template: String,
+              val iconBase64: String = "",
+              val permissions: List<String> = emptyList()
+          )
+
+          data class CanvasItem(
+              val id: String,
+              val type: String,
+              val text: String,
+              val subText: String = "",
+              val url: String = "",
+              val bgColor: String = "#131C31",
+              val textColor: String = "#FFFFFF",
+              val logicAction: String = "toast",
+              val logicPayload: String = "Hello from zx IDE!"
+          ) {
+              fun toJson(): JSONObject = JSONObject().apply {
+                  put("id", id)
+                  put("type", type)
+                  put("text", text)
+                  put("subText", subText)
+                  put("url", url)
+                  put("bgColor", bgColor)
+                  put("textColor", textColor)
+                  put("logicAction", logicAction)
+                  put("logicPayload", logicPayload)
+              }
+
+              companion object {
+                  fun fromJson(o: JSONObject): CanvasItem = CanvasItem(
+                      id = o.optString("id", "view_1"),
+                      type = o.optString("type", "textview"),
+                      text = o.optString("text", "Item"),
+                      subText = o.optString("subText", ""),
+                      url = o.optString("url", ""),
+                      bgColor = o.optString("bgColor", "#131C31"),
+                      textColor = o.optString("textColor", "#FFFFFF"),
+                      logicAction = o.optString("logicAction", "toast"),
+                      logicPayload = o.optString("logicPayload", "Action triggered!")
+                  )
+              }
+          }
+
+          data class ProjectDetail(
+              val project: ProjectMeta,
+              val layoutXml: String,
+              val sourceCode: String,
+              val canvas: List<CanvasItem>
+          )
+
+          data class BackendSuggestion(
+              val title: String,
+              val permissions: List<String>,
+              val xml: String,
+              val code: String,
+              val tips: List<String>
+          )
+
+          data class BuildOutput(
+              val ok: Boolean,
+              val logs: List<String>,
+              val apkUrl: String?
+          )
+
+          fun parseProjectMeta(o: JSONObject): ProjectMeta {
+              val perms = mutableListOf<String>()
+              val arr = o.optJSONArray("permissions") ?: JSONArray()
+              for (i in 0 until arr.length()) perms.add(arr.optString(i))
+              return ProjectMeta(
+                  id = o.optString("id"),
+                  appName = o.optString("appName", "My App"),
+                  packageName = o.optString("packageName", "com.zxide.app"),
+                  versionName = o.optString("versionName", "1.0"),
+                  versionCode = o.optInt("versionCode", 1),
+                  language = o.optString("language", "kotlin"),
+                  template = o.optString("template", "blank"),
+                  iconBase64 = o.optString("iconBase64", ""),
+                  permissions = perms
+              )
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/zxide/app/TermuxApi.kt
+          package com.zxide.app
+
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.withContext
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.io.File
+          import java.net.HttpURLConnection
+          import java.net.URL
+
+          object TermuxApi {
+
+              private fun cleanUrl(base: String): String = base.trim().trimEnd('/')
+
+              private fun request(
+                  baseUrl: String,
+                  path: String,
+                  method: String = "GET",
+                  token: String = "",
+                  body: JSONObject? = null,
+                  readTimeoutMs: Int = 30_000
+              ): Pair<Int, String> {
+                  val url = URL(cleanUrl(baseUrl) + path)
+                  val conn = (url.openConnection() as HttpURLConnection).apply {
+                      requestMethod = method
+                      connectTimeout = 10_000
+                      readTimeout = readTimeoutMs
+                      setRequestProperty("Accept", "application/json")
+                      if (token.isNotBlank()) {
+                          setRequestProperty("X-ZX-Token", token.trim())
+                      }
+                      if (body != null) {
+                          doOutput = true
+                          setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                      }
+                  }
+                  if (body != null) {
+                      conn.outputStream.use { os ->
+                          os.write(body.toString().toByteArray(Charsets.UTF_8))
+                      }
+                  }
+                  val code = conn.responseCode
+                  val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                  val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                  conn.disconnect()
+                  return code to text
+              }
+
+              suspend fun verify(baseUrl: String, token: String): VerifyResult = withContext(Dispatchers.IO) {
+                  try {
+                      val payload = JSONObject().put("token", token.trim())
+                      val (code, text) = request(baseUrl, "/api/verify", "POST", token, payload, 12_000)
+                      val json = JSONObject(text)
+                      if (code == 200 && json.optBoolean("verified")) {
+                          val tc = json.optJSONObject("toolchain") ?: JSONObject()
+                          VerifyResult(
+                              ok = true,
+                              verified = true,
+                              ready = json.optBoolean("ready", false),
+                              toolchain = ToolchainInfo(
+                                  compileSdk = tc.optInt("compile_sdk", 35),
+                                  androidJar = tc.optBoolean("android_jar"),
+                                  aapt2 = tc.optBoolean("aapt2"),
+                                  zipalign = tc.optBoolean("zipalign"),
+                                  javac = tc.optBoolean("javac"),
+                                  kotlinc = tc.optBoolean("kotlinc"),
+                                  kotlinStdlib = tc.optBoolean("kotlin_stdlib"),
+                                  d8 = tc.optBoolean("d8"),
+                                  apksigner = tc.optBoolean("apksigner"),
+                                  keystore = tc.optBoolean("keystore")
+                              )
+                          )
+                      } else {
+                          VerifyResult(false, false, false, json.optString("error", "Verification failed ($code)"))
+                      }
+                  } catch (e: Exception) {
+                      VerifyResult(false, false, false, "Termux server se connect nahi ho paya: ${e.message}")
+                  }
+              }
+
+              suspend fun listProjects(baseUrl: String, token: String): Result<List<ProjectMeta>> = withContext(Dispatchers.IO) {
+                  try {
+                      val (code, text) = request(baseUrl, "/api/projects", "GET", token)
+                      val json = JSONObject(text)
+                      if (code == 200 && json.optBoolean("ok")) {
+                          val arr = json.optJSONArray("projects") ?: JSONArray()
+                          val out = mutableListOf<ProjectMeta>()
+                          for (i in 0 until arr.length()) {
+                              out.add(parseProjectMeta(arr.getJSONObject(i)))
+                          }
+                          Result.success(out)
+                      } else {
+                          Result.failure(Exception(json.optString("error", "Failed to load projects")))
+                      }
+                  } catch (e: Exception) {
+                      Result.failure(e)
+                  }
+              }
+
+              suspend fun createProject(
+                  baseUrl: String,
+                  token: String,
+                  appName: String,
+                  packageName: String,
+                  versionName: String,
+                  versionCode: Int,
+                  language: String,
+                  template: String,
+                  iconBase64: String
+              ): Result<ProjectMeta> = withContext(Dispatchers.IO) {
+                  try {
+                      val body = JSONObject().apply {
+                          put("appName", appName)
+                          put("packageName", packageName)
+                          put("versionName", versionName)
+                          put("versionCode", versionCode)
+                          put("language", language)
+                          put("template", template)
+                          put("iconBase64", iconBase64)
+                      }
+                      val (code, text) = request(baseUrl, "/api/projects/create", "POST", token, body)
+                      val json = JSONObject(text)
+                      if (code == 200 && json.optBoolean("ok")) {
+                          Result.success(parseProjectMeta(json.getJSONObject("project")))
+                      } else {
+                          Result.failure(Exception(json.optString("error", "Project create error")))
+                      }
+                  } catch (e: Exception) {
+                      Result.failure(e)
+                  }
+              }
+
+              suspend fun loadProject(baseUrl: String, token: String, projectId: String): Result<ProjectDetail> = withContext(Dispatchers.IO) {
+                  try {
+                      val (code, text) = request(baseUrl, "/api/project/$projectId", "GET", token)
+                      val json = JSONObject(text)
+                      if (code == 200 && json.optBoolean("ok")) {
+                          val meta = parseProjectMeta(json.getJSONObject("project"))
+                          val cArr = json.optJSONArray("canvas") ?: JSONArray()
+                          val items = mutableListOf<CanvasItem>()
+                          for (i in 0 until cArr.length()) {
+                              items.add(CanvasItem.fromJson(cArr.getJSONObject(i)))
+                          }
+                          Result.success(
+                              ProjectDetail(
+                                  project = meta,
+                                  layoutXml = json.optString("layoutXml", ""),
+                                  sourceCode = json.optString("sourceCode", ""),
+                                  canvas = items
+                              )
+                          )
+                      } else {
+                          Result.failure(Exception(json.optString("error", "Could not load project")))
+                      }
+                  } catch (e: Exception) {
+                      Result.failure(e)
+                  }
+              }
+
+              suspend fun saveProject(
+                  baseUrl: String,
+                  token: String,
+                  projectId: String,
+                  layoutXml: String,
+                  sourceCode: String,
+                  canvas: List<CanvasItem>,
+                  permissions: List<String>
+              ): Result<Boolean> = withContext(Dispatchers.IO) {
+                  try {
+                      val canvasArr = JSONArray()
+                      canvas.forEach { canvasArr.put(it.toJson()) }
+                      val permArr = JSONArray()
+                      permissions.forEach { permArr.put(it) }
+                      val body = JSONObject().apply {
+                          put("projectId", projectId)
+                          put("layoutXml", layoutXml)
+                          put("sourceCode", sourceCode)
+                          put("canvas", canvasArr)
+                          put("permissions", permArr)
+                      }
+                      val (code, text) = request(baseUrl, "/api/projects/save", "POST", token, body)
+                      val json = JSONObject(text)
+                      if (code == 200 && json.optBoolean("ok")) {
+                          Result.success(true)
+                      } else {
+                          Result.failure(Exception(json.optString("error", "Save failed")))
+                      }
+                  } catch (e: Exception) {
+                      Result.failure(e)
+                  }
+              }
+
+              suspend fun deleteProject(baseUrl: String, token: String, projectId: String): Result<Boolean> = withContext(Dispatchers.IO) {
+                  try {
+                      val (code, text) = request(baseUrl, "/api/projects/$projectId", "DELETE", token)
+                      val json = JSONObject(text)
+                      if (code == 200 && json.optBoolean("ok")) Result.success(true)
+                      else Result.failure(Exception(json.optString("error", "Delete failed")))
+                  } catch (e: Exception) {
+                      Result.failure(e)
+                  }
+              }
+
+              suspend fun fetchSuggestion(
+                  baseUrl: String,
+                  token: String,
+                  component: String,
+                  language: String
+              ): Result<BackendSuggestion> = withContext(Dispatchers.IO) {
+                  try {
+                      val body = JSONObject().apply {
+                          put("component", component)
+                          put("language", language)
+                      }
+                      val (code, text) = request(baseUrl, "/api/suggestions", "POST", token, body)
+                      val json = JSONObject(text)
+                      if (code == 200 && json.optBoolean("ok")) {
+                          val s = json.getJSONObject("suggestion")
+                          val perms = mutableListOf<String>()
+                          val pArr = s.optJSONArray("permissions") ?: JSONArray()
+                          for (i in 0 until pArr.length()) perms.add(pArr.optString(i))
+                          val tips = mutableListOf<String>()
+                          val tArr = s.optJSONArray("tips") ?: JSONArray()
+                          for (i in 0 until tArr.length()) tips.add(tArr.optString(i))
+                          Result.success(
+                              BackendSuggestion(
+                                  title = s.optString("title"),
+                                  permissions = perms,
+                                  xml = s.optString("xml"),
+                                  code = s.optString("code"),
+                                  tips = tips
+                              )
+                          )
+                      } else {
+                          Result.failure(Exception(json.optString("error", "Suggestion error")))
+                      }
+                  } catch (e: Exception) {
+                      Result.failure(e)
+                  }
+              }
+
+              suspend fun buildProject(baseUrl: String, token: String, projectId: String): BuildOutput = withContext(Dispatchers.IO) {
+                  try {
+                      val body = JSONObject().put("projectId", projectId)
+                      val (code, text) = request(baseUrl, "/api/build", "POST", token, body, readTimeoutMs = 180_000)
+                      val json = JSONObject(text)
+                      val logs = mutableListOf<String>()
+                      val lArr = json.optJSONArray("logs") ?: JSONArray()
+                      for (i in 0 until lArr.length()) logs.add(lArr.optString(i))
+                      val apkUrl = if (json.isNull("apkUrl")) null else json.optString("apkUrl", "").ifBlank { null }
+                      BuildOutput(ok = (code == 200 && json.optBoolean("ok")), logs = logs, apkUrl = apkUrl)
+                  } catch (e: Exception) {
+                      BuildOutput(false, listOf("Build request error: ${e.message}"), null)
+                  }
+              }
+
+              suspend fun downloadApk(baseUrl: String, apkPath: String, outFile: File): Result<File> = withContext(Dispatchers.IO) {
+                  try {
+                      val fullUrl = if (apkPath.startsWith("http")) apkPath else cleanUrl(baseUrl) + apkPath
+                      val conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
+                          connectTimeout = 15_000
+                          readTimeout = 60_000
+                      }
+                      if (conn.responseCode != 200) {
+                          conn.disconnect()
+                          return@withContext Result.failure(Exception("Download failed: HTTP ${conn.responseCode}"))
+                      }
+                      conn.inputStream.use { input ->
+                          outFile.outputStream().use { output ->
+                              input.copyTo(output)
+                          }
+                      }
+                      conn.disconnect()
+                      Result.success(outFile)
+                  } catch (e: Exception) {
+                      Result.failure(e)
+                  }
+              }
+          }
+          EOF
+
+      - name: Generate Visual Canvas to SDK 35 Code Generator
+        run: |
+          cat << 'EOF' > app/src/main/java/com/zxide/app/CodeGenerator.kt
+          package com.zxide.app
+
+          data class GeneratedBundle(
+              val layoutXml: String,
+              val sourceCode: String,
+              val permissions: List<String>
+          )
+
+          object CodeGenerator {
+
+              private fun escXml(s: String): String = s
+                  .replace("&", "&amp;")
+                  .replace("<", "&lt;")
+                  .replace(">", "&gt;")
+                  .replace("\"", "&quot;")
+
+              private fun escStr(s: String): String = s
+                  .replace("\\", "\\\\")
+                  .replace("\"", "\\\"")
+                  .replace("\n", "\\n")
+
+              private fun safeId(raw: String, index: Int): String {
+                  val clean = raw.replace(Regex("[^a-zA-Z0-9_]"), "_").trim('_')
+                  return if (clean.isEmpty() || !clean.first().isLetter()) "view_${index}_$clean" else clean
+              }
+
+              fun presetItems(template: String, appName: String): List<CanvasItem> = when (template) {
+                  "webview" -> listOf(
+                      CanvasItem(
+                          id = "top_bar",
+                          type = "header",
+                          text = appName,
+                          bgColor = "#0F172A",
+                          textColor = "#38BDF8"
+                      ),
+                      CanvasItem(
+                          id = "main_web",
+                          type = "webview",
+                          text = "Smart WebView",
+                          url = "https://google.com",
+                          bgColor = "#0B0F19",
+                          textColor = "#FFFFFF",
+                          logicAction = "webview",
+                          logicPayload = "JS + ProgressBar + Back Navigation"
+                      )
+                  )
+                  "api" -> listOf(
+                      CanvasItem(
+                          id = "top_bar",
+                          type = "header",
+                          text = "$appName API",
+                          bgColor = "#0F172A",
+                          textColor = "#38BDF8"
+                      ),
+                      CanvasItem(
+                          id = "api_card",
+                          type = "card",
+                          text = "Live REST API Explorer",
+                          subText = "Background Thread GET Request + Live JSON Response",
+                          bgColor = "#131C31",
+                          textColor = "#E2E8F0"
+                      ),
+                      CanvasItem(
+                          id = "api_fetch",
+                          type = "http_api",
+                          text = "Fetch GitHub API",
+                          url = "https://api.github.com",
+                          bgColor = "#0284C7",
+                          textColor = "#FFFFFF",
+                          logicAction = "http_get",
+                          logicPayload = "https://api.github.com"
+                      ),
+                      CanvasItem(
+                          id = "local_notes",
+                          type = "storage",
+                          text = "Quick Local Note",
+                          subText = "Saved in SharedPreferences",
+                          bgColor = "#1E293B",
+                          textColor = "#FFFFFF",
+                          logicAction = "storage",
+                          logicPayload = "zx_note"
+                      )
+                  )
+                  else -> listOf(
+                      CanvasItem(
+                          id = "top_bar",
+                          type = "header",
+                          text = appName,
+                          bgColor = "#0F172A",
+                          textColor = "#38BDF8"
+                      ),
+                      CanvasItem(
+                          id = "hero_card",
+                          type = "card",
+                          text = "Built with zx IDE",
+                          subText = "Compiled natively on Termux with Android SDK 35",
+                          bgColor = "#131C31",
+                          textColor = "#FFFFFF"
+                      ),
+                      CanvasItem(
+                          id = "action_btn",
+                          type = "button",
+                          text = "Show Welcome Dialog",
+                          bgColor = "#0EA5E9",
+                          textColor = "#FFFFFF",
+                          logicAction = "dialog",
+                          logicPayload = "Welcome to $appName! Built cleanly with SDK 35."
+                      )
+                  )
+              }
+
+              fun generate(project: ProjectMeta, items: List<CanvasItem>): GeneratedBundle {
+                  val perms = LinkedHashSet<String>()
+                  val hasWebView = items.any { it.type == "webview" }
+                  val xml = StringBuilder()
+
+                  xml.appendLine("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
+                  xml.appendLine("<LinearLayout xmlns:android=\"http://schemas.android.com/apk/res/android\"")
+                  xml.appendLine("    android:layout_width=\"match_parent\"")
+                  xml.appendLine("    android:layout_height=\"match_parent\"")
+                  xml.appendLine("    android:orientation=\"vertical\"")
+                  xml.appendLine("    android:background=\"#0B0F19\">")
+
+                  if (!hasWebView) {
+                      xml.appendLine("    <ScrollView")
+                      xml.appendLine("        android:layout_width=\"match_parent\"")
+                      xml.appendLine("        android:layout_height=\"match_parent\"")
+                      xml.appendLine("        android:fillViewport=\"true\">")
+                      xml.appendLine("        <LinearLayout")
+                      xml.appendLine("            android:layout_width=\"match_parent\"")
+                      xml.appendLine("            android:layout_height=\"wrap_content\"")
+                      xml.appendLine("            android:orientation=\"vertical\"")
+                      xml.appendLine("            android:padding=\"16dp\">")
+                  }
+
+                  val usedIds = HashSet<String>()
+                  val resolved = items.mapIndexed { idx, item ->
+                      var uid = safeId(item.id, idx + 1)
+                      while (usedIds.contains(uid)) uid += "_${idx + 1}"
+                      usedIds.add(uid)
+                      uid to item
+                  }
+
+                  for ((uid, item) in resolved) {
+                      when (item.type) {
+                          "header" -> {
+                              xml.appendLine("            <LinearLayout")
+                              xml.appendLine("                android:layout_width=\"match_parent\"")
+                              xml.appendLine("                android:layout_height=\"56dp\"")
+                              xml.appendLine("                android:background=\"${escXml(item.bgColor)}\"")
+                              xml.appendLine("                android:gravity=\"center_vertical\"")
+                              xml.appendLine("                android:paddingStart=\"16dp\"")
+                              xml.appendLine("                android:paddingEnd=\"16dp\"")
+                              xml.appendLine("                android:layout_marginBottom=\"12dp\">")
+                              xml.appendLine("                <TextView")
+                              xml.appendLine("                    android:id=\"@+id/$uid\"")
+                              xml.appendLine("                    android:layout_width=\"wrap_content\"")
+                              xml.appendLine("                    android:layout_height=\"wrap_content\"")
+                              xml.appendLine("                    android:text=\"${escXml(item.text)}\"")
+                              xml.appendLine("                    android:textColor=\"${escXml(item.textColor)}\"")
+                              xml.appendLine("                    android:textSize=\"20sp\"")
+                              xml.appendLine("                    android:textStyle=\"bold\" />")
+                              xml.appendLine("            </LinearLayout>")
+                          }
+                          "webview" -> {
+                              perms.add("android.permission.INTERNET")
+                              xml.appendLine("            <ProgressBar")
+                              xml.appendLine("                android:id=\"@+id/${uid}_progress\"")
+                              xml.appendLine("                style=\"?android:attr/progressBarStyleHorizontal\"")
+                              xml.appendLine("                android:layout_width=\"match_parent\"")
+                              xml.appendLine("                android:layout_height=\"4dp\"")
+                              xml.appendLine("                android:max=\"100\" />")
+                              xml.appendLine("            <WebView")
+                              xml.appendLine("                android:id=\"@+id/$uid\"")
+                              xml.appendLine("                android:layout_width=\"match_parent\"")
+                              xml.appendLine("                android:layout_height=\"0dp\"")
+                              xml.appendLine("                android:layout_weight=\"1\" />")
+                          }
+                          "button" -> {
+                              if (item.logicAction == "open_url") perms.add("android.permission.INTERNET")
+                              xml.appendLine("            <Button")
+                              xml.appendLine("                android:id=\"@+id/$uid\"")
+                              xml.appendLine("                android:layout_width=\"match_parent\"")
+                              xml.appendLine("                android:layout_height=\"52dp\"")
+                              xml.appendLine("                android:layout_marginBottom=\"12dp\"")
+                              xml.appendLine("                android:background=\"${escXml(item.bgColor)}\"")
+                              xml.appendLine("                android:text=\"${escXml(item.text)}\"")
+                              xml.appendLine("                android:textColor=\"${escXml(item.textColor)}\"")
+                              xml.appendLine("                android:textStyle=\"bold\" />")
+                          }
+                          "textview" -> {
+                              xml.appendLine("            <TextView")
+                              xml.appendLine("                android:id=\"@+id/$uid\"")
+                              xml.appendLine("                android:layout_width=\"match_parent\"")
+                              xml.appendLine("                android:layout_height=\"wrap_content\"")
+                              xml.appendLine("                android:layout_marginBottom=\"12dp\"")
+                              xml.appendLine("                android:text=\"${escXml(item.text)}\"")
+                              xml.appendLine("                android:textColor=\"${escXml(item.textColor)}\"")
+                              xml.appendLine("                android:textSize=\"16sp\" />")
+                          }
+                          "edittext" -> {
+                              xml.appendLine("            <EditText")
+                              xml.appendLine("                android:id=\"@+id/$uid\"")
+                              xml.appendLine("                android:layout_width=\"match_parent\"")
+                              xml.appendLine("                android:layout_height=\"wrap_content\"")
+                              xml.appendLine("                android:layout_marginBottom=\"12dp\"")
+                              xml.appendLine("                android:background=\"${escXml(item.bgColor)}\"")
+                              xml.appendLine("                android:padding=\"14dp\"")
+                              xml.appendLine("                android:hint=\"${escXml(item.text)}\"")
+                              xml.appendLine("                android:textColor=\"${escXml(item.textColor)}\"")
+                              xml.appendLine("                android:textColorHint=\"#94A3B8\" />")
+                          }
+                          "card" -> {
+                              xml.appendLine("            <LinearLayout")
+                              xml.appendLine("                android:layout_width=\"match_parent\"")
+                              xml.appendLine("                android:layout_height=\"wrap_content\"")
+                              xml.appendLine("                android:orientation=\"vertical\"")
+                              xml.appendLine("                android:background=\"${escXml(item.bgColor)}\"")
+                              xml.appendLine("                android:padding=\"16dp\"")
+                              xml.appendLine("                android:layout_marginBottom=\"12dp\">")
+                              xml.appendLine("                <TextView")
+                              xml.appendLine("                    android:id=\"@+id/$uid\"")
+                              xml.appendLine("                    android:layout_width=\"wrap_content\"")
+                              xml.appendLine("                    android:layout_height=\"wrap_content\"")
+                              xml.appendLine("                    android:text=\"${escXml(item.text)}\"")
+                              xml.appendLine("                    android:textColor=\"${escXml(item.textColor)}\"")
+                              xml.appendLine("                    android:textSize=\"18sp\"")
+                              xml.appendLine("                    android:textStyle=\"bold\" />")
+                              if (item.subText.isNotBlank()) {
+                                  xml.appendLine("                <TextView")
+                                  xml.appendLine("                    android:layout_width=\"wrap_content\"")
+                                  xml.appendLine("                    android:layout_height=\"wrap_content\"")
+                                  xml.appendLine("                    android:layout_marginTop=\"6dp\"")
+                                  xml.appendLine("                    android:text=\"${escXml(item.subText)}\"")
+                                  xml.appendLine("                    android:textColor=\"#94A3B8\"")
+                                  xml.appendLine("                    android:textSize=\"14sp\" />")
+                              }
+                              xml.appendLine("            </LinearLayout>")
+                          }
+                          "http_api" -> {
+                              perms.add("android.permission.INTERNET")
+                              xml.appendLine("            <LinearLayout")
+                              xml.appendLine("                android:layout_width=\"match_parent\"")
+                              xml.appendLine("                android:layout_height=\"wrap_content\"")
+                              xml.appendLine("                android:orientation=\"vertical\"")
+                              xml.appendLine("                android:background=\"#111827\"")
+                              xml.appendLine("                android:padding=\"14dp\"")
+                              xml.appendLine("                android:layout_marginBottom=\"12dp\">")
+                              xml.appendLine("                <Button")
+                              xml.appendLine("                    android:id=\"@+id/${uid}_btn\"")
+                              xml.appendLine("                    android:layout_width=\"match_parent\"")
+                              xml.appendLine("                    android:layout_height=\"48dp\"")
+                              xml.appendLine("                    android:background=\"${escXml(item.bgColor)}\"")
+                              xml.appendLine("                    android:text=\"${escXml(item.text)}\"")
+                              xml.appendLine("                    android:textColor=\"${escXml(item.textColor)}\" />")
+                              xml.appendLine("                <TextView")
+                              xml.appendLine("                    android:id=\"@+id/${uid}_out\"")
+                              xml.appendLine("                    android:layout_width=\"match_parent\"")
+                              xml.appendLine("                    android:layout_height=\"wrap_content\"")
+                              xml.appendLine("                    android:layout_marginTop=\"10dp\"")
+                              xml.appendLine("                    android:text=\"API output will appear here...\"")
+                              xml.appendLine("                    android:textColor=\"#38BDF8\"")
+                              xml.appendLine("                    android:textSize=\"12sp\" />")
+                              xml.appendLine("            </LinearLayout>")
+                          }
+                          "storage" -> {
+                              xml.appendLine("            <LinearLayout")
+                              xml.appendLine("                android:layout_width=\"match_parent\"")
+                              xml.appendLine("                android:layout_height=\"wrap_content\"")
+                              xml.appendLine("                android:orientation=\"vertical\"")
+                              xml.appendLine("                android:background=\"${escXml(item.bgColor)}\"")
+                              xml.appendLine("                android:padding=\"14dp\"")
+                              xml.appendLine("                android:layout_marginBottom=\"12dp\">")
+                              xml.appendLine("                <EditText")
+                              xml.appendLine("                    android:id=\"@+id/${uid}_input\"")
+                              xml.appendLine("                    android:layout_width=\"match_parent\"")
+                              xml.appendLine("                    android:layout_height=\"wrap_content\"")
+                              xml.appendLine("                    android:hint=\"${escXml(item.text)}\"")
+                              xml.appendLine("                    android:textColor=\"#FFFFFF\"")
+                              xml.appendLine("                    android:textColorHint=\"#94A3B8\" />")
+                              xml.appendLine("                <LinearLayout")
+                              xml.appendLine("                    android:layout_width=\"match_parent\"")
+                              xml.appendLine("                    android:layout_height=\"wrap_content\"")
+                              xml.appendLine("                    android:orientation=\"horizontal\"")
+                              xml.appendLine("                    android:layout_marginTop=\"8dp\">")
+                              xml.appendLine("                    <Button")
+                              xml.appendLine("                        android:id=\"@+id/${uid}_save\"")
+                              xml.appendLine("                        android:layout_width=\"0dp\"")
+                              xml.appendLine("                        android:layout_height=\"44dp\"")
+                              xml.appendLine("                        android:layout_weight=\"1\"")
+                              xml.appendLine("                        android:text=\"Save\" />")
+                              xml.appendLine("                    <Button")
+                              xml.appendLine("                        android:id=\"@+id/${uid}_load\"")
+                              xml.appendLine("                        android:layout_width=\"0dp\"")
+                              xml.appendLine("                        android:layout_height=\"44dp\"")
+                              xml.appendLine("                        android:layout_weight=\"1\"")
+                              xml.appendLine("                        android:text=\"Load\" />")
+                              xml.appendLine("                </LinearLayout>")
+                              xml.appendLine("            </LinearLayout>")
+                          }
+                          "switch" -> {
+                              xml.appendLine("            <Switch")
+                              xml.appendLine("                android:id=\"@+id/$uid\"")
+                              xml.appendLine("                android:layout_width=\"match_parent\"")
+                              xml.appendLine("                android:layout_height=\"wrap_content\"")
+                              xml.appendLine("                android:padding=\"12dp\"")
+                              xml.appendLine("                android:layout_marginBottom=\"12dp\"")
+                              xml.appendLine("                android:background=\"${escXml(item.bgColor)}\"")
+                              xml.appendLine("                android:text=\"${escXml(item.text)}\"")
+                              xml.appendLine("                android:textColor=\"${escXml(item.textColor)}\" />")
+                          }
+                      }
+                  }
+
+                  if (!hasWebView) {
+                      xml.appendLine("        </LinearLayout>")
+                      xml.appendLine("    </ScrollView>")
+                  }
+                  xml.appendLine("</LinearLayout>")
+
+                  val code = if (project.language == "kotlin") {
+                      generateKotlin(project.packageName, resolved)
+                  } else {
+                      generateJava(project.packageName, resolved)
+                  }
+
+                  return GeneratedBundle(xml.toString(), code, perms.toList())
+              }
+
+              private fun generateKotlin(pkg: String, items: List<Pair<String, CanvasItem>>): String {
+                  val sb = StringBuilder()
+                  val hasWebView = items.any { it.second.type == "webview" }
+                  sb.appendLine("package $pkg")
+                  sb.appendLine()
+                  sb.appendLine("import android.app.Activity")
+                  sb.appendLine("import android.app.AlertDialog")
+                  sb.appendLine("import android.content.Intent")
+                  sb.appendLine("import android.net.Uri")
+                  sb.appendLine("import android.os.Bundle")
+                  sb.appendLine("import android.view.View")
+                  sb.appendLine("import android.webkit.WebChromeClient")
+                  sb.appendLine("import android.webkit.WebView")
+                  sb.appendLine("import android.webkit.WebViewClient")
+                  sb.appendLine("import android.widget.*")
+                  sb.appendLine("import java.net.URL")
+                  sb.appendLine()
+                  sb.appendLine("class MainActivity : Activity() {")
+                  if (hasWebView) {
+                      sb.appendLine("    private var primaryWebView: WebView? = null")
+                      sb.appendLine()
+                  }
+                  sb.appendLine("    override fun onCreate(savedInstanceState: Bundle?) {")
+                  sb.appendLine("        super.onCreate(savedInstanceState)")
+                  sb.appendLine("        setContentView(R.layout.activity_main)")
+                  sb.appendLine("        val prefs = getSharedPreferences(\"zx_app_prefs\", MODE_PRIVATE)")
+                  sb.appendLine()
+
+                  var webAssigned = false
+                  for ((uid, item) in items) {
+                      when (item.type) {
+                          "webview" -> {
+                              val targetUrl = escStr(item.url.ifBlank { "https://google.com" })
+                              sb.appendLine("        val wv_$uid = findViewById<WebView>(R.id.$uid)")
+                              sb.appendLine("        val pb_$uid = findViewById<ProgressBar>(R.id.${uid}_progress)")
+                              sb.appendLine("        wv_$uid.settings.javaScriptEnabled = true")
+                              sb.appendLine("        wv_$uid.settings.domStorageEnabled = true")
+                              sb.appendLine("        wv_$uid.webViewClient = WebViewClient()")
+                              sb.appendLine("        wv_$uid.webChromeClient = object : WebChromeClient() {")
+                              sb.appendLine("            override fun onProgressChanged(view: WebView?, newProgress: Int) {")
+                              sb.appendLine("                pb_$uid.progress = newProgress")
+                              sb.appendLine("                pb_$uid.visibility = if (newProgress >= 100) View.GONE else View.VISIBLE")
+                              sb.appendLine("            }")
+                              sb.appendLine("        }")
+                              sb.appendLine("        wv_$uid.loadUrl(\"$targetUrl\")")
+                              if (!webAssigned) {
+                                  sb.appendLine("        primaryWebView = wv_$uid")
+                                  webAssigned = true
+                              }
+                              sb.appendLine()
+                          }
+                          "button" -> {
+                              val payload = escStr(item.logicPayload.ifBlank { "Clicked ${item.text}" })
+                              sb.appendLine("        findViewById<Button>(R.id.$uid).setOnClickListener {")
+                              when (item.logicAction) {
+                                  "dialog" -> {
+                                      sb.appendLine("            AlertDialog.Builder(this)")
+                                      sb.appendLine("                .setTitle(\"${escStr(item.text)}\")")
+                                      sb.appendLine("                .setMessage(\"$payload\")")
+                                      sb.appendLine("                .setPositiveButton(\"OK\", null)")
+                                      sb.appendLine("                .show()")
+                                  }
+                                  "open_url" -> {
+                                      val urlStr = escStr(item.url.ifBlank { item.logicPayload.ifBlank { "https://google.com" } })
+                                      sb.appendLine("            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(\"$urlStr\")))")
+                                  }
+                                  else -> {
+                                      sb.appendLine("            Toast.makeText(this, \"$payload\", Toast.LENGTH_SHORT).show()")
+                                  }
+                              }
+                              sb.appendLine("        }")
+                              sb.appendLine()
+                          }
+                          "http_api" -> {
+                              val apiUrl = escStr(item.url.ifBlank { "https://api.github.com" })
+                              sb.appendLine("        val btn_$uid = findViewById<Button>(R.id.${uid}_btn)")
+                              sb.appendLine("        val out_$uid = findViewById<TextView>(R.id.${uid}_out)")
+                              sb.appendLine("        btn_$uid.setOnClickListener {")
+                              sb.appendLine("            out_$uid.text = \"Loading $apiUrl ...\"")
+                              sb.appendLine("            Thread {")
+                              sb.appendLine("                try {")
+                              sb.appendLine("                    val resp = URL(\"$apiUrl\").readText()")
+                              sb.appendLine("                    val preview = if (resp.length > 600) resp.substring(0, 600) + \"...\" else resp")
+                              sb.appendLine("                    runOnUiThread { out_$uid.text = preview }")
+                              sb.appendLine("                } catch (e: Exception) {")
+                              sb.appendLine("                    runOnUiThread { out_$uid.text = \"Error: \" + e.message }")
+                              sb.appendLine("                }")
+                              sb.appendLine("            }.start()")
+                              sb.appendLine("        }")
+                              sb.appendLine()
+                          }
+                          "storage" -> {
+                              val key = escStr(item.logicPayload.ifBlank { uid })
+                              sb.appendLine("        val inp_$uid = findViewById<EditText>(R.id.${uid}_input)")
+                              sb.appendLine("        inp_$uid.setText(prefs.getString(\"$key\", \"\"))")
+                              sb.appendLine("        findViewById<Button>(R.id.${uid}_save).setOnClickListener {")
+                              sb.appendLine("            prefs.edit().putString(\"$key\", inp_$uid.text.toString()).apply()")
+                              sb.appendLine("            Toast.makeText(this, \"Saved locally!\", Toast.LENGTH_SHORT).show()")
+                              sb.appendLine("        }")
+                              sb.appendLine("        findViewById<Button>(R.id.${uid}_load).setOnClickListener {")
+                              sb.appendLine("            inp_$uid.setText(prefs.getString(\"$key\", \"\"))")
+                              sb.appendLine("            Toast.makeText(this, \"Loaded!\", Toast.LENGTH_SHORT).show()")
+                              sb.appendLine("        }")
+                              sb.appendLine()
+                          }
+                          "switch" -> {
+                              sb.appendLine("        findViewById<Switch>(R.id.$uid).setOnCheckedChangeListener { _, isChecked ->")
+                              sb.appendLine("            val state = if (isChecked) \"ON\" else \"OFF\"")
+                              sb.appendLine("            Toast.makeText(this, \"${escStr(item.text)}: \" + state, Toast.LENGTH_SHORT).show()")
+                              sb.appendLine("        }")
+                              sb.appendLine()
+                          }
+                      }
+                  }
+
+                  sb.appendLine("    }")
+                  if (hasWebView) {
+                      sb.appendLine()
+                      sb.appendLine("    override fun onBackPressed() {")
+                      sb.appendLine("        if (primaryWebView?.canGoBack() == true) {")
+                      sb.appendLine("            primaryWebView?.goBack()")
+                      sb.appendLine("        } else {")
+                      sb.appendLine("            super.onBackPressed()")
+                      sb.appendLine("        }")
+                      sb.appendLine("    }")
+                  }
+                  sb.appendLine("}")
+                  return sb.toString()
+              }
+
+              private fun generateJava(pkg: String, items: List<Pair<String, CanvasItem>>): String {
+                  val sb = StringBuilder()
+                  val hasWebView = items.any { it.second.type == "webview" }
+                  sb.appendLine("package $pkg;")
+                  sb.appendLine()
+                  sb.appendLine("import android.app.Activity;")
+                  sb.appendLine("import android.app.AlertDialog;")
+                  sb.appendLine("import android.content.Intent;")
+                  sb.appendLine("import android.content.SharedPreferences;")
+                  sb.appendLine("import android.net.Uri;")
+                  sb.appendLine("import android.os.Bundle;")
+                  sb.appendLine("import android.view.View;")
+                  sb.appendLine("import android.webkit.WebChromeClient;")
+                  sb.appendLine("import android.webkit.WebView;")
+                  sb.appendLine("import android.webkit.WebViewClient;")
+                  sb.appendLine("import android.widget.*;")
+                  sb.appendLine("import java.net.URL;")
+                  sb.appendLine("import java.util.Scanner;")
+                  sb.appendLine()
+                  sb.appendLine("public class MainActivity extends Activity {")
+                  if (hasWebView) {
+                      sb.appendLine("    private WebView primaryWebView;")
+                      sb.appendLine()
+                  }
+                  sb.appendLine("    @Override")
+                  sb.appendLine("    protected void onCreate(Bundle savedInstanceState) {")
+                  sb.appendLine("        super.onCreate(savedInstanceState);")
+                  sb.appendLine("        setContentView(R.layout.activity_main);")
+                  sb.appendLine("        SharedPreferences prefs = getSharedPreferences(\"zx_app_prefs\", MODE_PRIVATE);")
+                  sb.appendLine()
+
+                  var webAssigned = false
+                  for ((uid, item) in items) {
+                      when (item.type) {
+                          "webview" -> {
+                              val targetUrl = escStr(item.url.ifBlank { "https://google.com" })
+                              sb.appendLine("        WebView wv_$uid = findViewById(R.id.$uid);")
+                              sb.appendLine("        ProgressBar pb_$uid = findViewById(R.id.${uid}_progress);")
+                              sb.appendLine("        wv_$uid.getSettings().setJavaScriptEnabled(true);")
+                              sb.appendLine("        wv_$uid.getSettings().setDomStorageEnabled(true);")
+                              sb.appendLine("        wv_$uid.setWebViewClient(new WebViewClient());")
+                              sb.appendLine("        wv_$uid.setWebChromeClient(new WebChromeClient() {")
+                              sb.appendLine("            @Override")
+                              sb.appendLine("            public void onProgressChanged(WebView view, int newProgress) {")
+                              sb.appendLine("                pb_$uid.setProgress(newProgress);")
+                              sb.appendLine("                pb_$uid.setVisibility(newProgress >= 100 ? View.GONE : View.VISIBLE);")
+                              sb.appendLine("            }")
+                              sb.appendLine("        });")
+                              sb.appendLine("        wv_$uid.loadUrl(\"$targetUrl\");")
+                              if (!webAssigned) {
+                                  sb.appendLine("        primaryWebView = wv_$uid;")
+                                  webAssigned = true
+                              }
+                              sb.appendLine()
+                          }
+                          "button" -> {
+                              val payload = escStr(item.logicPayload.ifBlank { "Clicked ${item.text}" })
+                              sb.appendLine("        findViewById(R.id.$uid).setOnClickListener(v -> {")
+                              when (item.logicAction) {
+                                  "dialog" -> {
+                                      sb.appendLine("            new AlertDialog.Builder(this)")
+                                      sb.appendLine("                .setTitle(\"${escStr(item.text)}\")")
+                                      sb.appendLine("                .setMessage(\"$payload\")")
+                                      sb.appendLine("                .setPositiveButton(\"OK\", null)")
+                                      sb.appendLine("                .show();")
+                                  }
+                                  "open_url" -> {
+                                      val urlStr = escStr(item.url.ifBlank { item.logicPayload.ifBlank { "https://google.com" } })
+                                      sb.appendLine("            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(\"$urlStr\")));")
+                                  }
+                                  else -> {
+                                      sb.appendLine("            Toast.makeText(this, \"$payload\", Toast.LENGTH_SHORT).show();")
+                                  }
+                              }
+                              sb.appendLine("        });")
+                              sb.appendLine()
+                          }
+                          "http_api" -> {
+                              val apiUrl = escStr(item.url.ifBlank { "https://api.github.com" })
+                              sb.appendLine("        Button btn_$uid = findViewById(R.id.${uid}_btn);")
+                              sb.appendLine("        TextView out_$uid = findViewById(R.id.${uid}_out);")
+                              sb.appendLine("        btn_$uid.setOnClickListener(v -> {")
+                              sb.appendLine("            out_$uid.setText(\"Loading $apiUrl ...\");")
+                              sb.appendLine("            new Thread(() -> {")
+                              sb.appendLine("                try (Scanner sc = new Scanner(new URL(\"$apiUrl\").openStream()).useDelimiter(\"\\\\A\")) {")
+                              sb.appendLine("                    String resp = sc.hasNext() ? sc.next() : \"\";")
+                              sb.appendLine("                    String preview = resp.length() > 600 ? resp.substring(0, 600) + \"...\" : resp;")
+                              sb.appendLine("                    runOnUiThread(() -> out_$uid.setText(preview));")
+                              sb.appendLine("                } catch (Exception e) {")
+                              sb.appendLine("                    runOnUiThread(() -> out_$uid.setText(\"Error: \" + e.getMessage()));")
+                              sb.appendLine("                }")
+                              sb.appendLine("            }).start();")
+                              sb.appendLine("        });")
+                              sb.appendLine()
+                          }
+                          "storage" -> {
+                              val key = escStr(item.logicPayload.ifBlank { uid })
+                              sb.appendLine("        EditText inp_$uid = findViewById(R.id.${uid}_input);")
+                              sb.appendLine("        inp_$uid.setText(prefs.getString(\"$key\", \"\"));")
+                              sb.appendLine("        findViewById(R.id.${uid}_save).setOnClickListener(v -> {")
+                              sb.appendLine("            prefs.edit().putString(\"$key\", inp_$uid.getText().toString()).apply();")
+                              sb.appendLine("            Toast.makeText(this, \"Saved locally!\", Toast.LENGTH_SHORT).show();")
+                              sb.appendLine("        });")
+                              sb.appendLine("        findViewById(R.id.${uid}_load).setOnClickListener(v -> {")
+                              sb.appendLine("            inp_$uid.setText(prefs.getString(\"$key\", \"\"));")
+                              sb.appendLine("            Toast.makeText(this, \"Loaded!\", Toast.LENGTH_SHORT).show();")
+                              sb.appendLine("        });")
+                              sb.appendLine()
+                          }
+                          "switch" -> {
+                              sb.appendLine("        ((Switch) findViewById(R.id.$uid)).setOnCheckedChangeListener((b, isChecked) -> {")
+                              sb.appendLine("            Toast.makeText(this, \"${escStr(item.text)}: \" + (isChecked ? \"ON\" : \"OFF\"), Toast.LENGTH_SHORT).show();")
+                              sb.appendLine("        });")
+                              sb.appendLine()
+                          }
+                      }
+                  }
+
+                  sb.appendLine("    }")
+                  if (hasWebView) {
+                      sb.appendLine()
+                      sb.appendLine("    @Override")
+                      sb.appendLine("    public void onBackPressed() {")
+                      sb.appendLine("        if (primaryWebView != null && primaryWebView.canGoBack()) {")
+                      sb.appendLine("            primaryWebView.goBack();")
+                      sb.appendLine("        } else {")
+                      sb.appendLine("            super.onBackPressed();")
+                      sb.appendLine("        }")
+                      sb.appendLine("    }")
+                  }
+                  sb.appendLine("}")
+                  return sb.toString()
+              }
+          }
+          EOF
+
+      - name: Generate Complete Jetpack Compose UI (MainActivity.kt)
+        run: |
+          cat << 'EOF' > app/src/main/java/com/zxide/app/MainActivity.kt
+          package com.zxide.app
+
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
+          import android.net.Uri
+          import android.os.Bundle
+          import android.util.Base64
+          import android.widget.Toast
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.rememberLauncherForActivityResult
+          import androidx.activity.compose.setContent
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.compose.foundation.BorderStroke
+          import androidx.compose.foundation.Image
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.border
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.LazyRow
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.lazy.itemsIndexed
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.*
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Brush
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.asImageBitmap
+          import androidx.compose.ui.graphics.vector.ImageVector
+          import androidx.compose.ui.layout.ContentScale
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontFamily
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import androidx.compose.ui.window.Dialog
+          import androidx.core.content.FileProvider
+          import kotlinx.coroutines.delay
+          import kotlinx.coroutines.launch
+          import java.io.ByteArrayOutputStream
+          import java.io.File
+
+          private val BgDark = Color(0xFF060913)
+          private val CardDark = Color(0xFF0F172A)
+          private val CardSurface = Color(0xFF131C31)
+          private val AccentCyan = Color(0xFF38BDF8)
+          private val AccentGreen = Color(0xFF22C55E)
+          private val AccentAmber = Color(0xFFF59E0B)
+          private val AccentRed = Color(0xFFEF4444)
+          private val TextMuted = Color(0xFF94A3B8)
+
+          enum class AppScreen { SPLASH, VERIFY, HOME, CANVAS }
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent {
+                      ZxIdeTheme {
+                          ZxIdeRoot()
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun ZxIdeTheme(content: @Composable () -> Unit) {
+              val scheme = darkColorScheme(
+                  primary = AccentCyan,
+                  secondary = AccentGreen,
+                  background = BgDark,
+                  surface = CardDark,
+                  onPrimary = Color.Black,
+                  onBackground = Color.White,
+                  onSurface = Color.White
+              )
+              MaterialTheme(colorScheme = scheme, content = content)
+          }
+
+          fun parseHexColor(hex: String, fallback: Color = CardSurface): Color {
+              return try {
+                  Color(android.graphics.Color.parseColor(hex))
+              } catch (_: Exception) {
+                  fallback
+              }
+          }
+
+          fun decodeBase64Bitmap(b64: String): Bitmap? {
+              if (b64.isBlank()) return null
+              return try {
+                  val pure = b64.substringAfter(",")
+                  val bytes = Base64.decode(pure, Base64.DEFAULT)
+                  BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+              } catch (_: Exception) {
+                  null
+              }
+          }
+
+          fun uriToBase64Png(context: Context, uri: Uri): String {
+              val stream = context.contentResolver.openInputStream(uri) ?: return ""
+              val orig = BitmapFactory.decodeStream(stream)
+              stream.close()
+              if (orig == null) return ""
+              val size = minOf(orig.width, orig.height)
+              val x = (orig.width - size) / 2
+              val y = (orig.height - size) / 2
+              val cropped = Bitmap.createBitmap(orig, x, y, size, size)
+              val scaled = Bitmap.createScaledBitmap(cropped, 192, 192, true)
+              val out = ByteArrayOutputStream()
+              scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
+              return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+          }
+
+          @Composable
+          fun ZxIdeRoot() {
+              val context = LocalContext.current
+              val prefs = remember { context.getSharedPreferences("zx_ide_cfg", Context.MODE_PRIVATE) }
+
+              var screen by remember { mutableStateOf(AppScreen.SPLASH) }
+              var serverUrl by remember { mutableStateOf(prefs.getString("server_url", "http://127.0.0.1:8765") ?: "http://127.0.0.1:8765") }
+              var token by remember { mutableStateOf(prefs.getString("token", "") ?: "") }
+              var toolchain by remember { mutableStateOf(ToolchainInfo()) }
+              var activeProject by remember { mutableStateOf<ProjectMeta?>(null) }
+
+              fun saveCredentials(url: String, tok: String) {
+                  serverUrl = url.trim()
+                  token = tok.trim()
+                  prefs.edit().putString("server_url", serverUrl).putString("token", token).apply()
+              }
+
+              Surface(modifier = Modifier.fillMaxSize(), color = BgDark) {
+                  when (screen) {
+                      AppScreen.SPLASH -> SplashScreen(
+                          serverUrl = serverUrl,
+                          token = token,
+                          onAutoConnected = { tc ->
+                              toolchain = tc
+                              screen = AppScreen.HOME
+                          },
+                          onNeedVerify = { screen = AppScreen.VERIFY }
+                      )
+
+                      AppScreen.VERIFY -> VerifyScreen(
+                          initialUrl = serverUrl,
+                          initialToken = token,
+                          onConnected = { url, tok, tc ->
+                              saveCredentials(url, tok)
+                              toolchain = tc
+                              screen = AppScreen.HOME
+                          }
+                      )
+
+                      AppScreen.HOME -> HomeScreen(
+                          serverUrl = serverUrl,
+                          token = token,
+                          toolchain = toolchain,
+                          onOpenVerify = { screen = AppScreen.VERIFY },
+                          onOpenProject = { project ->
+                              activeProject = project
+                              screen = AppScreen.CANVAS
+                          }
+                      )
+
+                      AppScreen.CANVAS -> {
+                          val proj = activeProject
+                          if (proj == null) {
+                              screen = AppScreen.HOME
+                          } else {
+                              CanvasStudioScreen(
+                                  serverUrl = serverUrl,
+                                  token = token,
+                                  initialProject = proj,
+                                  onBack = { screen = AppScreen.HOME }
+                              )
+                          }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun SplashScreen(
+              serverUrl: String,
+              token: String,
+              onAutoConnected: (ToolchainInfo) -> Unit,
+              onNeedVerify: () -> Unit
+          ) {
+              var status by remember { mutableStateOf("Initializing zx IDE Engine...") }
+
+              LaunchedEffect(Unit) {
+                  delay(700)
+                  if (token.isNotBlank()) {
+                      status = "Connecting to Termux SDK 35 Backend..."
+                      val res = TermuxApi.verify(serverUrl, token)
+                      if (res.verified) {
+                          status = "Backend Verified!"
+                          delay(350)
+                          onAutoConnected(res.toolchain)
+                      } else {
+                          status = "Token verification required"
+                          delay(400)
+                          onNeedVerify()
+                      }
+                  } else {
+                      status = "Termux Backend Setup Required"
+                      delay(500)
+                      onNeedVerify()
+                  }
+              }
+
+              Box(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .background(Brush.verticalGradient(listOf(Color(0xFF0A1229), BgDark))),
+                  contentAlignment = Alignment.Center
+              ) {
+                  Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+                      Box(
+                          modifier = Modifier
+                              .size(92.dp)
+                              .clip(RoundedCornerShape(24.dp))
+                              .background(Brush.linearGradient(listOf(Color(0xFF0EA5E9), Color(0xFF2563EB)))),
+                          contentAlignment = Alignment.Center
+                      ) {
+                          Text("zx", fontSize = 42.sp, fontWeight = FontWeight.Black, color = Color.White)
+                      }
+                      Spacer(Modifier.height(18.dp))
+                      Text("zx IDE", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                      Spacer(Modifier.height(4.dp))
+                      Text("Visual Sketch Builder • SDK 35 Termux Engine", fontSize = 13.sp, color = AccentCyan)
+                      Spacer(Modifier.height(32.dp))
+                      CircularProgressIndicator(color = AccentCyan, strokeWidth = 3.dp, modifier = Modifier.size(30.dp))
+                      Spacer(Modifier.height(12.dp))
+                      Text(status, fontSize = 13.sp, color = TextMuted)
+                  }
+              }
+          }
+
+          @Composable
+          fun VerifyScreen(
+              initialUrl: String,
+              initialToken: String,
+              onConnected: (String, String, ToolchainInfo) -> Unit
+          ) {
+              val scope = rememberCoroutineScope()
+              var url by remember { mutableStateOf(initialUrl) }
+              var tok by remember { mutableStateOf(initialToken) }
+              var loading by remember { mutableStateOf(false) }
+              var errorMsg by remember { mutableStateOf("") }
+              var verifiedInfo by remember { mutableStateOf<VerifyResult?>(null) }
+
+              Column(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .verticalScroll(rememberScrollState())
+                      .padding(20.dp),
+                  verticalArrangement = Arrangement.Center
+              ) {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                      Icon(Icons.Default.Terminal, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(32.dp))
+                      Spacer(Modifier.width(10.dp))
+                      Column {
+                          Text("Connect Termux Backend", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                          Text("Android SDK 35 Compiler Bridge", fontSize = 12.sp, color = TextMuted)
+                      }
+                  }
+
+                  Spacer(Modifier.height(18.dp))
+
+                  Card(
+                      colors = CardDefaults.cardColors(containerColor = CardDark),
+                      shape = RoundedCornerShape(18.dp),
+                      border = BorderStroke(1.dp, Color(0xFF1E293B))
+                  ) {
+                      Column(modifier = Modifier.padding(16.dp)) {
+                          Text("Step 1: Termux me ye command run karein", fontSize = 12.sp, color = AccentCyan, fontWeight = FontWeight.SemiBold)
+                          Spacer(Modifier.height(6.dp))
+                          Box(
+                              modifier = Modifier
+                                  .fillMaxWidth()
+                                  .clip(RoundedCornerShape(10.dp))
+                                  .background(Color(0xFF020617))
+                                  .padding(12.dp)
+                          ) {
+                              Text("zx-server", fontFamily = FontFamily.Monospace, color = AccentGreen, fontSize = 14.sp)
+                          }
+                          Spacer(Modifier.height(14.dp))
+
+                          OutlinedTextField(
+                              value = url,
+                              onValueChange = { url = it },
+                              label = { Text("Termux Server URL") },
+                              singleLine = true,
+                              modifier = Modifier.fillMaxWidth(),
+                              leadingIcon = { Icon(Icons.Default.Link, null, tint = AccentCyan) }
+                          )
+                          Spacer(Modifier.height(12.dp))
+
+                          OutlinedTextField(
+                              value = tok,
+                              onValueChange = { tok = it },
+                              label = { Text("Verification Token (ZX-XXXX-...)") },
+                              singleLine = true,
+                              modifier = Modifier.fillMaxWidth(),
+                              leadingIcon = { Icon(Icons.Default.VpnKey, null, tint = AccentAmber) }
+                          )
+
+                          if (errorMsg.isNotBlank()) {
+                              Spacer(Modifier.height(10.dp))
+                              Text(errorMsg, color = AccentRed, fontSize = 12.sp)
+                          }
+
+                          Spacer(Modifier.height(16.dp))
+                          Button(
+                              onClick = {
+                                  scope.launch {
+                                      loading = true
+                                      errorMsg = ""
+                                      val res = TermuxApi.verify(url, tok)
+                                      loading = false
+                                      if (res.verified) {
+                                          verifiedInfo = res
+                                      } else {
+                                          errorMsg = res.error
+                                      }
+                                  }
+                              },
+                              enabled = !loading && tok.isNotBlank(),
+                              modifier = Modifier.fillMaxWidth().height(50.dp),
+                              shape = RoundedCornerShape(14.dp)
+                          ) {
+                              if (loading) {
+                                  CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.Black, strokeWidth = 2.dp)
+                              } else {
+                                  Icon(Icons.Default.Bolt, null)
+                                  Spacer(Modifier.width(8.dp))
+                                  Text("Verify & Connect", fontWeight = FontWeight.Bold)
+                              }
+                          }
+                      }
+                  }
+
+                  verifiedInfo?.let { info ->
+                      Spacer(Modifier.height(16.dp))
+                      Card(
+                          colors = CardDefaults.cardColors(containerColor = Color(0xFF0A1F18)),
+                          shape = RoundedCornerShape(18.dp),
+                          border = BorderStroke(1.dp, AccentGreen.copy(alpha = 0.5f))
+                      ) {
+                          Column(modifier = Modifier.padding(16.dp)) {
+                              Row(verticalAlignment = Alignment.CenterVertically) {
+                                  Icon(Icons.Default.CheckCircle, null, tint = AccentGreen)
+                                  Spacer(Modifier.width(8.dp))
+                                  Text("Termux SDK ${info.toolchain.compileSdk} Connected!", fontWeight = FontWeight.Bold, color = AccentGreen)
+                              }
+                              Spacer(Modifier.height(10.dp))
+                              ToolchainBadgeRow("android.jar (35)", info.toolchain.androidJar, "aapt2", info.toolchain.aapt2)
+                              ToolchainBadgeRow("javac (Java)", info.toolchain.javac, "kotlinc (Kotlin)", info.toolchain.kotlinc)
+                              ToolchainBadgeRow("d8 (Dex)", info.toolchain.d8, "apksigner", info.toolchain.apksigner)
+                              Spacer(Modifier.height(14.dp))
+                              Button(
+                                  onClick = { onConnected(url, tok, info.toolchain) },
+                                  modifier = Modifier.fillMaxWidth().height(48.dp),
+                                  colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                                  shape = RoundedCornerShape(12.dp)
+                              ) {
+                                  Text("Open zx IDE Home", fontWeight = FontWeight.Bold)
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun ToolchainBadgeRow(l1: String, ok1: Boolean, l2: String, ok2: Boolean) {
+              Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  ToolchainChip(l1, ok1, Modifier.weight(1f))
+                  ToolchainChip(l2, ok2, Modifier.weight(1f))
+              }
+          }
+
+          @Composable
+          fun ToolchainChip(label: String, ok: Boolean, modifier: Modifier) {
+              Row(
+                  modifier = modifier
+                      .clip(RoundedCornerShape(8.dp))
+                      .background(Color(0xFF0F172A))
+                      .padding(horizontal = 8.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically
+              ) {
+                  Icon(
+                      if (ok) Icons.Default.CheckCircle else Icons.Default.Warning,
+                      null,
+                      tint = if (ok) AccentGreen else AccentAmber,
+                      modifier = Modifier.size(15.dp)
+                  )
+                  Spacer(Modifier.width(6.dp))
+                  Text(label, fontSize = 11.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+          }
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          fun HomeScreen(
+              serverUrl: String,
+              token: String,
+              toolchain: ToolchainInfo,
+              onOpenVerify: () -> Unit,
+              onOpenProject: (ProjectMeta) -> Unit
+          ) {
+              val context = LocalContext.current
+              val scope = rememberCoroutineScope()
+              var projects by remember { mutableStateOf<List<ProjectMeta>>(emptyList()) }
+              var loading by remember { mutableStateOf(true) }
+              var errorText by remember { mutableStateOf("") }
+              var showCreateDialog by remember { mutableStateOf(false) }
+
+              fun refresh() {
+                  scope.launch {
+                      loading = true
+                      errorText = ""
+                      val res = TermuxApi.listProjects(serverUrl, token)
+                      loading = false
+                      res.onSuccess { projects = it }
+                          .onFailure { errorText = it.message ?: "Error loading projects" }
+                  }
+              }
+
+              LaunchedEffect(Unit) { refresh() }
+
+              Scaffold(
+                  containerColor = BgDark,
+                  topBar = {
+                      TopAppBar(
+                          colors = TopAppBarDefaults.topAppBarColors(containerColor = CardDark),
+                          title = {
+                              Row(verticalAlignment = Alignment.CenterVertically) {
+                                  Text("zx IDE", fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                  Spacer(Modifier.width(8.dp))
+                                  Surface(
+                                      color = AccentGreen.copy(alpha = 0.16f),
+                                      shape = RoundedCornerShape(20.dp)
+                                  ) {
+                                      Text(
+                                          "SDK ${toolchain.compileSdk} LIVE",
+                                          color = AccentGreen,
+                                          fontSize = 10.sp,
+                                          fontWeight = FontWeight.Bold,
+                                          modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                      )
+                                  }
+                              }
+                          },
+                          actions = {
+                              IconButton(onClick = { refresh() }) {
+                                  Icon(Icons.Default.Refresh, "Refresh", tint = AccentCyan)
+                              }
+                              IconButton(onClick = onOpenVerify) {
+                                  Icon(Icons.Default.Settings, "Backend Settings", tint = Color.White)
+                              }
+                          }
+                      )
+                  },
+                  floatingActionButton = {
+                      ExtendedFloatingActionButton(
+                          onClick = { showCreateDialog = true },
+                          containerColor = AccentCyan,
+                          contentColor = Color.Black,
+                          icon = { Icon(Icons.Default.Add, null) },
+                          text = { Text("New Project", fontWeight = FontWeight.Bold) }
+                      )
+                  }
+              ) { pad ->
+                  Column(modifier = Modifier.fillMaxSize().padding(pad).padding(16.dp)) {
+                      // Quick Hero Banner
+                      Card(
+                          onClick = { showCreateDialog = true },
+                          shape = RoundedCornerShape(18.dp),
+                          colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                          modifier = Modifier.fillMaxWidth()
+                      ) {
+                          Box(
+                              modifier = Modifier
+                                  .fillMaxWidth()
+                                  .background(Brush.horizontalGradient(listOf(Color(0xFF0C4A6E), Color(0xFF1E1B4B))))
+                                  .padding(18.dp)
+                          ) {
+                              Row(verticalAlignment = Alignment.CenterVertically) {
+                                  Column(modifier = Modifier.weight(1f)) {
+                                      Text("Create Sketch Android App", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                      Spacer(Modifier.height(4.dp))
+                                      Text("Icon picker, Java/Kotlin, WebView & API ready-made components", fontSize = 12.sp, color = Color(0xFFBAE6FD))
+                                  }
+                                  Icon(Icons.Default.AutoAwesome, null, tint = AccentCyan, modifier = Modifier.size(34.dp))
+                              }
+                          }
+                      }
+
+                      Spacer(Modifier.height(16.dp))
+                      Text("Your Projects (${projects.size})", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                      Spacer(Modifier.height(10.dp))
+
+                      if (loading) {
+                          Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                              CircularProgressIndicator(color = AccentCyan)
+                          }
+                      } else if (errorText.isNotBlank()) {
+                          Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF2B1115)), modifier = Modifier.fillMaxWidth()) {
+                              Column(Modifier.padding(16.dp)) {
+                                  Text(errorText, color = AccentRed, fontSize = 13.sp)
+                                  Spacer(Modifier.height(8.dp))
+                                  Button(onClick = onOpenVerify) { Text("Reconnect Termux") }
+                              }
+                          }
+                      } else if (projects.isEmpty()) {
+                          Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                  Icon(Icons.Default.Folder, null, tint = TextMuted, modifier = Modifier.size(54.dp))
+                                  Spacer(Modifier.height(8.dp))
+                                  Text("Abhi koi project nahi hai", color = TextMuted)
+                                  Spacer(Modifier.height(4.dp))
+                                  Text("New Project dabakar apna pehla app banayein", fontSize = 12.sp, color = TextMuted)
+                              }
+                          }
+                      } else {
+                          LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                              items(projects, key = { it.id }) { proj ->
+                                  ProjectCard(
+                                      project = proj,
+                                      onClick = { onOpenProject(proj) },
+                                      onDelete = {
+                                          scope.launch {
+                                              TermuxApi.deleteProject(serverUrl, token, proj.id)
+                                                  .onSuccess {
+                                                      Toast.makeText(context, "Deleted ${proj.appName}", Toast.LENGTH_SHORT).show()
+                                                      refresh()
+                                                  }
+                                          }
+                                      }
+                                  )
+                              }
+                          }
+                      }
+                  }
+              }
+
+              if (showCreateDialog) {
+                  CreateProjectDialog(
+                      onDismiss = { showCreateDialog = false },
+                      onCreate = { name, pkg, verName, verCode, lang, tpl, iconB64 ->
+                          scope.launch {
+                              val res = TermuxApi.createProject(serverUrl, token, name, pkg, verName, verCode, lang, tpl, iconB64)
+                              res.onSuccess { created ->
+                                  val starter = CodeGenerator.presetItems(tpl, name)
+                                  val bundle = CodeGenerator.generate(created, starter)
+                                  TermuxApi.saveProject(serverUrl, token, created.id, bundle.layoutXml, bundle.sourceCode, starter, bundle.permissions)
+                                  showCreateDialog = false
+                                  onOpenProject(created)
+                              }.onFailure {
+                                  Toast.makeText(context, it.message ?: "Create failed", Toast.LENGTH_LONG).show()
+                              }
+                          }
+                      }
+                  )
+              }
+          }
+
+          @Composable
+          fun ProjectCard(project: ProjectMeta, onClick: () -> Unit, onDelete: () -> Unit) {
+              val bmp = remember(project.iconBase64) { decodeBase64Bitmap(project.iconBase64) }
+              Card(
+                  onClick = onClick,
+                  colors = CardDefaults.cardColors(containerColor = CardDark),
+                  shape = RoundedCornerShape(16.dp),
+                  border = BorderStroke(1.dp, Color(0xFF1E293B)),
+                  modifier = Modifier.fillMaxWidth()
+              ) {
+                  Row(
+                      modifier = Modifier.padding(14.dp),
+                      verticalAlignment = Alignment.CenterVertically
+                  ) {
+                      if (bmp != null) {
+                          Image(
+                              bitmap = bmp.asImageBitmap(),
+                              contentDescription = project.appName,
+                              contentScale = ContentScale.Crop,
+                              modifier = Modifier.size(50.dp).clip(RoundedCornerShape(12.dp))
+                          )
+                      } else {
+                          Box(
+                              modifier = Modifier
+                                  .size(50.dp)
+                                  .clip(RoundedCornerShape(12.dp))
+                                  .background(Color(0xFF1E293B)),
+                              contentAlignment = Alignment.Center
+                          ) {
+                              Text(
+                                  project.appName.take(2).uppercase(),
+                                  color = AccentCyan,
+                                  fontWeight = FontWeight.ExtraBold,
+                                  fontSize = 18.sp
+                              )
+                          }
+                      }
+                      Spacer(Modifier.width(14.dp))
+                      Column(modifier = Modifier.weight(1f)) {
+                          Text(project.appName, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                          Text(project.packageName, fontSize = 12.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                          Spacer(Modifier.height(4.dp))
+                          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                              MiniTag(project.language.uppercase(), if (project.language == "kotlin") Color(0xFF7C3AED) else Color(0xFFEA580C))
+                              MiniTag("v${project.versionName} (${project.versionCode})", Color(0xFF1E293B))
+                              MiniTag(project.template.uppercase(), Color(0xFF0369A1))
+                          }
+                      }
+                      IconButton(onClick = onDelete) {
+                          Icon(Icons.Default.Delete, "Delete", tint = AccentRed.copy(alpha = 0.85f))
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun MiniTag(text: String, bg: Color) {
+              Surface(color = bg, shape = RoundedCornerShape(6.dp)) {
+                  Text(text, fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+              }
+          }
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          fun CreateProjectDialog(
+              onDismiss: () -> Unit,
+              onCreate: (String, String, String, Int, String, String, String) -> Unit
+          ) {
+              val context = LocalContext.current
+              var appName by remember { mutableStateOf("My ZX App") }
+              var packageName by remember { mutableStateOf("com.zxide.myzxapp") }
+              var versionName by remember { mutableStateOf("1.0") }
+              var versionCode by remember { mutableStateOf("1") }
+              var language by remember { mutableStateOf("kotlin") }
+              var template by remember { mutableStateOf("blank") }
+              var iconBase64 by remember { mutableStateOf("") }
+              var iconPreview by remember { mutableStateOf<Bitmap?>(null) }
+              var busy by remember { mutableStateOf(false) }
+
+              val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+                  if (uri != null) {
+                      try {
+                          val b64 = uriToBase64Png(context, uri)
+                          iconBase64 = b64
+                          iconPreview = decodeBase64Bitmap(b64)
+                      } catch (e: Exception) {
+                          Toast.makeText(context, "Icon load error: ${e.message}", Toast.LENGTH_SHORT).show()
+                      }
+                  }
+              }
+
+              Dialog(onDismissRequest = onDismiss) {
+                  Card(
+                      colors = CardDefaults.cardColors(containerColor = CardDark),
+                      shape = RoundedCornerShape(22.dp),
+                      border = BorderStroke(1.dp, Color(0xFF1E293B)),
+                      modifier = Modifier.fillMaxWidth()
+                  ) {
+                      Column(modifier = Modifier.padding(18.dp).verticalScroll(rememberScrollState())) {
+                          Text("Create New App", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                          Spacer(Modifier.height(14.dp))
+
+                          // Phone Gallery Icon Picker
+                          Row(verticalAlignment = Alignment.CenterVertically) {
+                              Box(
+                                  modifier = Modifier
+                                      .size(64.dp)
+                                      .clip(RoundedCornerShape(16.dp))
+                                      .background(CardSurface)
+                                      .border(1.dp, AccentCyan, RoundedCornerShape(16.dp))
+                                      .clickable { picker.launch("image/*") },
+                                  contentAlignment = Alignment.Center
+                              ) {
+                                  if (iconPreview != null) {
+                                      Image(
+                                          bitmap = iconPreview!!.asImageBitmap(),
+                                          contentDescription = "App Icon",
+                                          contentScale = ContentScale.Crop,
+                                          modifier = Modifier.fillMaxSize()
+                                      )
+                                  } else {
+                                      Icon(Icons.Default.Image, null, tint = AccentCyan, modifier = Modifier.size(28.dp))
+                                  }
+                              }
+                              Spacer(Modifier.width(12.dp))
+                              Column {
+                                  Text("App Icon", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                  Text("Phone gallery se PNG/JPG choose karein", fontSize = 11.sp, color = TextMuted)
+                                  TextButton(onClick = { picker.launch("image/*") }, contentPadding = PaddingValues(0.dp)) {
+                                      Text("Choose From Phone", color = AccentCyan, fontSize = 12.sp)
+                                  }
+                              }
+                          }
+
+                          Spacer(Modifier.height(10.dp))
+                          OutlinedTextField(
+                              value = appName,
+                              onValueChange = {
+                                  appName = it
+                                  val slug = it.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "myapp" }
+                                  packageName = "com.zxide.$slug"
+                              },
+                              label = { Text("App Name") },
+                              singleLine = true,
+                              modifier = Modifier.fillMaxWidth()
+                          )
+                          Spacer(Modifier.height(8.dp))
+                          OutlinedTextField(
+                              value = packageName,
+                              onValueChange = { packageName = it },
+                              label = { Text("Package Name") },
+                              singleLine = true,
+                              modifier = Modifier.fillMaxWidth()
+                          )
+                          Spacer(Modifier.height(8.dp))
+                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              OutlinedTextField(
+                                  value = versionName,
+                                  onValueChange = { versionName = it },
+                                  label = { Text("Version") },
+                                  singleLine = true,
+                                  modifier = Modifier.weight(1f)
+                              )
+                              OutlinedTextField(
+                                  value = versionCode,
+                                  onValueChange = { versionCode = it.filter { ch -> ch.isDigit() } },
+                                  label = { Text("Code") },
+                                  singleLine = true,
+                                  modifier = Modifier.weight(1f)
+                              )
+                          }
+
+                          Spacer(Modifier.height(12.dp))
+                          Text("Language", fontSize = 12.sp, color = TextMuted, fontWeight = FontWeight.SemiBold)
+                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              FilterChip(selected = language == "kotlin", onClick = { language = "kotlin" }, label = { Text("Kotlin") })
+                              FilterChip(selected = language == "java", onClick = { language = "java" }, label = { Text("Java") })
+                          }
+
+                          Spacer(Modifier.height(8.dp))
+                          Text("Starter Template", fontSize = 12.sp, color = TextMuted, fontWeight = FontWeight.SemiBold)
+                          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                              FilterChip(selected = template == "blank", onClick = { template = "blank" }, label = { Text("Blank") })
+                              FilterChip(selected = template == "webview", onClick = { template = "webview" }, label = { Text("WebPage") })
+                              FilterChip(selected = template == "api", onClick = { template = "api" }, label = { Text("API App") })
+                          }
+
+                          Spacer(Modifier.height(16.dp))
+                          Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                              TextButton(onClick = onDismiss) { Text("Cancel") }
+                              Spacer(Modifier.width(8.dp))
+                              Button(
+                                  enabled = !busy && appName.isNotBlank() && packageName.contains("."),
+                                  onClick = {
+                                      busy = true
+                                      onCreate(appName, packageName, versionName.ifBlank { "1.0" }, versionCode.toIntOrNull() ?: 1, language, template, iconBase64)
+                                  }
+                              ) {
+                                  Text(if (busy) "Creating..." else "Create & Open Canvas", fontWeight = FontWeight.Bold)
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+
+          data class PaletteEntry(val type: String, val label: String, val icon: ImageVector, val defaultItem: (Int) -> CanvasItem)
+
+          private val ComponentPalette = listOf(
+              PaletteEntry("header", "Header", Icons.Default.Layers) { n ->
+                  CanvasItem("header_$n", "header", "My Screen", bgColor = "#0F172A", textColor = "#38BDF8")
+              },
+              PaletteEntry("webview", "WebView", Icons.Default.Language) { n ->
+                  CanvasItem("webview_$n", "webview", "WebPage Browser", url = "https://google.com", logicAction = "webview", logicPayload = "JS + Progress + Back")
+              },
+              PaletteEntry("button", "Button", Icons.Default.SmartButton) { n ->
+                  CanvasItem("btn_$n", "button", "Click Action", bgColor = "#0EA5E9", textColor = "#FFFFFF", logicAction = "toast", logicPayload = "Button $n clicked!")
+              },
+              PaletteEntry("http_api", "HTTP API", Icons.Default.Cloud) { n ->
+                  CanvasItem("api_$n", "http_api", "Fetch Live API", url = "https://api.github.com", bgColor = "#0284C7", textColor = "#FFFFFF", logicAction = "http_get", logicPayload = "https://api.github.com")
+              },
+              PaletteEntry("storage", "Storage", Icons.Default.Storage) { n ->
+                  CanvasItem("store_$n", "storage", "Save Note Locally", bgColor = "#1E293B", textColor = "#FFFFFF", logicAction = "storage", logicPayload = "key_$n")
+              },
+              PaletteEntry("card", "Card", Icons.Default.CreditCard) { n ->
+                  CanvasItem("card_$n", "card", "Feature Card", subText = "Tap to customize title & details", bgColor = "#131C31", textColor = "#FFFFFF")
+              },
+              PaletteEntry("textview", "Text", Icons.Default.TextFields) { n ->
+                  CanvasItem("text_$n", "textview", "Hello zx IDE!", textColor = "#E2E8F0")
+              },
+              PaletteEntry("edittext", "Input", Icons.Default.Input) { n ->
+                  CanvasItem("input_$n", "edittext", "Type something...", bgColor = "#1E293B", textColor = "#FFFFFF")
+              },
+              PaletteEntry("switch", "Switch", Icons.Default.Tune) { n ->
+                  CanvasItem("switch_$n", "switch", "Enable Feature", bgColor = "#131C31", textColor = "#FFFFFF", logicAction = "toggle")
+              }
+          )
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          fun CanvasStudioScreen(
+              serverUrl: String,
+              token: String,
+              initialProject: ProjectMeta,
+              onBack: () -> Unit
+          ) {
+              val context = LocalContext.current
+              val scope = rememberCoroutineScope()
+
+              var project by remember { mutableStateOf(initialProject) }
+              var canvasItems by remember { mutableStateOf<List<CanvasItem>>(emptyList()) }
+              var selectedIndex by remember { mutableStateOf(-1) }
+              var layoutXml by remember { mutableStateOf("") }
+              var sourceCode by remember { mutableStateOf("") }
+              var permissions by remember { mutableStateOf(initialProject.permissions) }
+
+              var activeTab by remember { mutableStateOf(0) } // 0=Canvas, 1=Logic/AI, 2=Code, 3=Build
+              var codeSubTab by remember { mutableStateOf(0) } // 0=Code, 1=XML
+              var saving by remember { mutableStateOf(false) }
+              var building by remember { mutableStateOf(false) }
+              var buildLogs by remember { mutableStateOf<List<String>>(emptyList()) }
+              var builtApkUrl by remember { mutableStateOf<String?>(null) }
+              var backendSuggestion by remember { mutableStateOf<BackendSuggestion?>(null) }
+
+              fun syncCodeFromCanvas(newList: List<CanvasItem>) {
+                  canvasItems = newList
+                  val bundle = CodeGenerator.generate(project, newList)
+                  layoutXml = bundle.layoutXml
+                  sourceCode = bundle.sourceCode
+                  permissions = bundle.permissions
+              }
+
+              LaunchedEffect(initialProject.id) {
+                  val res = TermuxApi.loadProject(serverUrl, token, initialProject.id)
+                  res.onSuccess { detail ->
+                      project = detail.project
+                      layoutXml = detail.layoutXml
+                      sourceCode = detail.sourceCode
+                      permissions = detail.project.permissions
+                      canvasItems = detail.canvas
+                  }.onFailure {
+                      Toast.makeText(context, "Load error: ${it.message}", Toast.LENGTH_SHORT).show()
+                  }
+              }
+
+              fun saveAll(onDone: (() -> Unit)? = null) {
+                  scope.launch {
+                      saving = true
+                      val res = TermuxApi.saveProject(serverUrl, token, project.id, layoutXml, sourceCode, canvasItems, permissions)
+                      saving = false
+                      res.onSuccess {
+                          Toast.makeText(context, "Saved to Termux!", Toast.LENGTH_SHORT).show()
+                          onDone?.invoke()
+                      }.onFailure {
+                          Toast.makeText(context, "Save error: ${it.message}", Toast.LENGTH_LONG).show()
+                      }
+                  }
+              }
+
+              fun triggerBuild() {
+                  activeTab = 3
+                  building = true
+                  builtApkUrl = null
+                  buildLogs = listOf("Saving files to Termux backend...", "Starting Android SDK 35 compilation...")
+                  scope.launch {
+                      val saveRes = TermuxApi.saveProject(serverUrl, token, project.id, layoutXml, sourceCode, canvasItems, permissions)
+                      if (saveRes.isFailure) {
+                          building = false
+                          buildLogs = listOf("Save failed: ${saveRes.exceptionOrNull()?.message}")
+                          return@launch
+                      }
+                      val out = TermuxApi.buildProject(serverUrl, token, project.id)
+                      building = false
+                      buildLogs = out.logs
+                      builtApkUrl = out.apkUrl
+                  }
+              }
+
+              Scaffold(
+                  containerColor = BgDark,
+                  topBar = {
+                      TopAppBar(
+                          colors = TopAppBarDefaults.topAppBarColors(containerColor = CardDark),
+                          navigationIcon = {
+                              IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back", tint = Color.White) }
+                          },
+                          title = {
+                              Column {
+                                  Text(project.appName, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                                  Text("${project.packageName} • ${project.language.uppercase()}", fontSize = 11.sp, color = AccentCyan, maxLines = 1)
+                              }
+                          },
+                          actions = {
+                              IconButton(onClick = { saveAll() }, enabled = !saving) {
+                                  Icon(Icons.Default.Save, "Save", tint = AccentCyan)
+                              }
+                              IconButton(onClick = { triggerBuild() }, enabled = !building) {
+                                  Icon(Icons.Default.PlayArrow, "Build APK", tint = AccentGreen)
+                              }
+                          }
+                      )
+                  }
+              ) { pad ->
+                  Column(modifier = Modifier.fillMaxSize().padding(pad)) {
+                      TabRow(selectedTabIndex = activeTab, containerColor = CardDark, contentColor = AccentCyan) {
+                          Tab(selected = activeTab == 0, onClick = { activeTab = 0 }, text = { Text("Canvas", fontSize = 12.sp) })
+                          Tab(selected = activeTab == 1, onClick = { activeTab = 1 }, text = { Text("Logic", fontSize = 12.sp) })
+                          Tab(selected = activeTab == 2, onClick = { activeTab = 2 }, text = { Text("Code", fontSize = 12.sp) })
+                          Tab(selected = activeTab == 3, onClick = { activeTab = 3 }, text = { Text("Build", fontSize = 12.sp) })
+                      }
+
+                      when (activeTab) {
+                          0 -> {
+                              // VISUAL CANVAS TAB
+                              Column(modifier = Modifier.fillMaxSize()) {
+                                  // Ready-made component palette
+                                  LazyRow(
+                                      modifier = Modifier.fillMaxWidth().background(Color(0xFF0A1020)).padding(vertical = 8.dp, horizontal = 10.dp),
+                                      horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                  ) {
+                                      items(ComponentPalette) { entry ->
+                                          Surface(
+                                              onClick = {
+                                                  val next = canvasItems + entry.defaultItem(canvasItems.size + 1)
+                                                  syncCodeFromCanvas(next)
+                                                  selectedIndex = next.lastIndex
+                                              },
+                                              color = CardSurface,
+                                              shape = RoundedCornerShape(10.dp),
+                                              border = BorderStroke(1.dp, Color(0xFF1E293B))
+                                          ) {
+                                              Row(
+                                                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                  verticalAlignment = Alignment.CenterVertically
+                                              ) {
+                                                  Icon(entry.icon, null, tint = AccentCyan, modifier = Modifier.size(16.dp))
+                                                  Spacer(Modifier.width(6.dp))
+                                                  Text(entry.label, fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Medium)
+                                              }
+                                          }
+                                      }
+                                  }
+
+                                  // Live Phone Frame Canvas
+                                  Box(
+                                      modifier = Modifier
+                                          .weight(1f)
+                                          .fillMaxWidth()
+                                          .padding(12.dp)
+                                          .clip(RoundedCornerShape(22.dp))
+                                          .background(Color(0xFF0B0F19))
+                                          .border(2.dp, Color(0xFF1E293B), RoundedCornerShape(22.dp))
+                                  ) {
+                                      if (canvasItems.isEmpty()) {
+                                          Column(
+                                              modifier = Modifier.align(Alignment.Center),
+                                              horizontalAlignment = Alignment.CenterHorizontally
+                                          ) {
+                                              Icon(Icons.Default.Widgets, null, tint = TextMuted, modifier = Modifier.size(44.dp))
+                                              Spacer(Modifier.height(8.dp))
+                                              Text("Upar palette se components add karein", color = TextMuted, fontSize = 13.sp)
+                                              Text("Ya Logic tab se Smart App Template apply karein", color = AccentCyan, fontSize = 12.sp)
+                                          }
+                                      } else {
+                                          LazyColumn(
+                                              modifier = Modifier.fillMaxSize().padding(12.dp),
+                                              verticalArrangement = Arrangement.spacedBy(8.dp)
+                                          ) {
+                                              itemsIndexed(canvasItems) { idx, item ->
+                                                  CanvasPreviewItem(
+                                                      item = item,
+                                                      selected = idx == selectedIndex,
+                                                      onClick = { selectedIndex = idx }
+                                                  )
+                                              }
+                                          }
+                                      }
+                                  }
+
+                                  // Selected Component Properties & Logic Bar
+                                  if (selectedIndex in canvasItems.indices) {
+                                      val sel = canvasItems[selectedIndex]
+                                      ComponentInspector(
+                                          item = sel,
+                                          canMoveUp = selectedIndex > 0,
+                                          canMoveDown = selectedIndex < canvasItems.lastIndex,
+                                          onUpdate = { updated ->
+                                              val mut = canvasItems.toMutableList()
+                                              mut[selectedIndex] = updated
+                                              syncCodeFromCanvas(mut)
+                                          },
+                                          onMoveUp = {
+                                              val mut = canvasItems.toMutableList()
+                                              val tmp = mut[selectedIndex - 1]
+                                              mut[selectedIndex - 1] = mut[selectedIndex]
+                                              mut[selectedIndex] = tmp
+                                              selectedIndex -= 1
+                                              syncCodeFromCanvas(mut)
+                                          },
+                                          onMoveDown = {
+                                              val mut = canvasItems.toMutableList()
+                                              val tmp = mut[selectedIndex + 1]
+                                              mut[selectedIndex + 1] = mut[selectedIndex]
+                                              mut[selectedIndex] = tmp
+                                              selectedIndex += 1
+                                              syncCodeFromCanvas(mut)
+                                          },
+                                          onDelete = {
+                                              val mut = canvasItems.toMutableList()
+                                              mut.removeAt(selectedIndex)
+                                              selectedIndex = -1
+                                              syncCodeFromCanvas(mut)
+                                          }
+                                      )
+                                  }
+                              }
+                          }
+
+                          1 -> {
+                              // LOGIC & SMART SUGGESTIONS TAB
+                              Column(
+                                  modifier = Modifier
+                                      .fillMaxSize()
+                                      .verticalScroll(rememberScrollState())
+                                      .padding(14.dp),
+                                  verticalArrangement = Arrangement.spacedBy(12.dp)
+                              ) {
+                                  Text("One-Tap Smart App Blueprints", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
+                                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                      BlueprintButton("WebPage App", Icons.Default.Language, Modifier.weight(1f)) {
+                                          syncCodeFromCanvas(CodeGenerator.presetItems("webview", project.appName))
+                                          activeTab = 0
+                                          Toast.makeText(context, "WebPage App logic applied!", Toast.LENGTH_SHORT).show()
+                                      }
+                                      BlueprintButton("API + Storage", Icons.Default.Cloud, Modifier.weight(1f)) {
+                                          syncCodeFromCanvas(CodeGenerator.presetItems("api", project.appName))
+                                          activeTab = 0
+                                          Toast.makeText(context, "API & Storage logic applied!", Toast.LENGTH_SHORT).show()
+                                      }
+                                  }
+
+                                  HorizontalDivider(color = Color(0xFF1E293B))
+                                  Text("Termux Backend Logic Suggestions (${project.language.uppercase()})", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = AccentCyan)
+                                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                      listOf("webview" to "WebView", "http_api" to "HTTP API", "button" to "Dialog", "storage" to "Storage").forEach { (key, title) ->
+                                          OutlinedButton(
+                                              onClick = {
+                                                  scope.launch {
+                                                      TermuxApi.fetchSuggestion(serverUrl, token, key, project.language)
+                                                          .onSuccess { backendSuggestion = it }
+                                                          .onFailure { Toast.makeText(context, it.message, Toast.LENGTH_SHORT).show() }
+                                                  }
+                                              },
+                                              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                              modifier = Modifier.weight(1f)
+                                          ) {
+                                              Text(title, fontSize = 11.sp, maxLines = 1)
+                                          }
+                                      }
+                                  }
+
+                                  backendSuggestion?.let { sug ->
+                                      Card(colors = CardDefaults.cardColors(containerColor = CardDark), border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.5f))) {
+                                          Column(Modifier.padding(14.dp)) {
+                                              Text(sug.title, fontWeight = FontWeight.Bold, color = AccentCyan, fontSize = 14.sp)
+                                              Spacer(Modifier.height(6.dp))
+                                              sug.tips.forEach { tip ->
+                                                  Text("• $tip", fontSize = 12.sp, color = Color(0xFFCBD5E1))
+                                              }
+                                              Spacer(Modifier.height(8.dp))
+                                              Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color(0xFF020617)).padding(10.dp)) {
+                                                  Text(sug.code, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = AccentGreen)
+                                              }
+                                          }
+                                      }
+                                  }
+
+                                  HorizontalDivider(color = Color(0xFF1E293B))
+                                  Text("Active Component Logic (${canvasItems.size})", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
+                                  canvasItems.forEach { item ->
+                                      Card(colors = CardDefaults.cardColors(containerColor = CardDark), modifier = Modifier.fillMaxWidth()) {
+                                          Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                              Icon(Icons.Default.Bolt, null, tint = AccentAmber, modifier = Modifier.size(18.dp))
+                                              Spacer(Modifier.width(10.dp))
+                                              Column {
+                                                  Text("${item.id} (${item.type})", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.sp)
+                                                  Text(
+                                                      when (item.type) {
+                                                          "webview" -> "Auto JS + ProgressBar + Back Key -> ${item.url}"
+                                                          "http_api" -> "Async HTTP GET -> ${item.url}"
+                                                          "storage" -> "SharedPreferences Save/Load key: ${item.logicPayload}"
+                                                          "button" -> "onClick (${item.logicAction}) -> ${item.logicPayload}"
+                                                          "switch" -> "onCheckedChange -> Live status Toast"
+                                                          else -> "UI Element: ${item.text}"
+                                                      },
+                                                      fontSize = 11.sp,
+                                                      color = TextMuted
+                                                  )
+                                              }
+                                          }
+                                      }
+                                  }
+                              }
+                          }
+
+                          2 -> {
+                              // CODE EDITOR TAB
+                              Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+                                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                      val ext = if (project.language == "kotlin") "kt" else "java"
+                                      FilterChip(selected = codeSubTab == 0, onClick = { codeSubTab = 0 }, label = { Text("MainActivity.$ext") })
+                                      FilterChip(selected = codeSubTab == 1, onClick = { codeSubTab = 1 }, label = { Text("activity_main.xml") })
+                                      Spacer(Modifier.weight(1f))
+                                      TextButton(onClick = { syncCodeFromCanvas(canvasItems) }) {
+                                          Text("Sync Canvas", fontSize = 12.sp, color = AccentCyan)
+                                      }
+                                  }
+                                  if (permissions.isNotEmpty()) {
+                                      Text("Permissions: ${permissions.joinToString()}", fontSize = 11.sp, color = AccentAmber, modifier = Modifier.padding(bottom = 6.dp))
+                                  }
+                                  OutlinedTextField(
+                                      value = if (codeSubTab == 0) sourceCode else layoutXml,
+                                      onValueChange = { if (codeSubTab == 0) sourceCode = it else layoutXml = it },
+                                      modifier = Modifier.fillMaxSize(),
+                                      textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Color(0xFFE2E8F0))
+                                  )
+                              }
+                          }
+
+                          3 -> {
+                              // BUILD & INSTALL CONSOLE TAB
+                              Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+                                  Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                      Button(
+                                          onClick = { triggerBuild() },
+                                          enabled = !building,
+                                          modifier = Modifier.weight(1f).height(48.dp),
+                                          colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black)
+                                      ) {
+                                          if (building) {
+                                              CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.Black, strokeWidth = 2.dp)
+                                              Spacer(Modifier.width(8.dp))
+                                              Text("Compiling SDK 35...", fontWeight = FontWeight.Bold)
+                                          } else {
+                                              Icon(Icons.Default.Build, null)
+                                              Spacer(Modifier.width(8.dp))
+                                              Text("Build Signed APK", fontWeight = FontWeight.Bold)
+                                          }
+                                      }
+                                  }
+
+                                  builtApkUrl?.let { apkPath ->
+                                      Spacer(Modifier.height(10.dp))
+                                      Button(
+                                          onClick = {
+                                              scope.launch {
+                                                  val outFile = File(context.cacheDir, "${project.id}.apk")
+                                                  val dl = TermuxApi.downloadApk(serverUrl, apkPath, outFile)
+                                                  dl.onSuccess { file ->
+                                                      val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
+                                                      val intent = Intent(Intent.ACTION_VIEW).apply {
+                                                          setDataAndType(uri, "application/vnd.android.package-archive")
+                                                          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                      }
+                                                      context.startActivity(intent)
+                                                  }.onFailure {
+                                                      Toast.makeText(context, it.message ?: "Download failed", Toast.LENGTH_LONG).show()
+                                                  }
+                                              }
+                                          },
+                                          modifier = Modifier.fillMaxWidth().height(50.dp),
+                                          colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black)
+                                      ) {
+                                          Icon(Icons.Default.Download, null)
+                                          Spacer(Modifier.width(8.dp))
+                                          Text("Download & Install APK", fontWeight = FontWeight.ExtraBold)
+                                      }
+                                  }
+
+                                  Spacer(Modifier.height(12.dp))
+                                  Text("Termux Compiler Output", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AccentCyan)
+                                  Spacer(Modifier.height(6.dp))
+                                  Box(
+                                      modifier = Modifier
+                                          .fillMaxSize()
+                                          .clip(RoundedCornerShape(14.dp))
+                                          .background(Color(0xFF020617))
+                                          .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(14.dp))
+                                          .padding(12.dp)
+                                  ) {
+                                      LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                          items(buildLogs) { line ->
+                                              Text(
+                                                  line,
+                                                  fontFamily = FontFamily.Monospace,
+                                                  fontSize = 11.sp,
+                                                  color = when {
+                                                      line.contains("SUCCESS", true) -> AccentGreen
+                                                      line.contains("error", true) -> AccentRed
+                                                      line.startsWith("[") -> AccentCyan
+                                                      else -> Color(0xFFCBD5E1)
+                                                  }
+                                              )
+                                          }
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun BlueprintButton(title: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
+              Card(
+                  onClick = onClick,
+                  colors = CardDefaults.cardColors(containerColor = CardSurface),
+                  border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.4f)),
+                  modifier = modifier
+              ) {
+                  Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                      Icon(icon, null, tint = AccentCyan, modifier = Modifier.size(20.dp))
+                      Spacer(Modifier.width(8.dp))
+                      Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                  }
+              }
+          }
+
+          @Composable
+          fun CanvasPreviewItem(item: CanvasItem, selected: Boolean, onClick: () -> Unit) {
+              val border = if (selected) BorderStroke(2.dp, AccentCyan) else BorderStroke(1.dp, Color(0xFF1E293B))
+              Surface(
+                  onClick = onClick,
+                  shape = RoundedCornerShape(12.dp),
+                  color = parseHexColor(item.bgColor, CardSurface),
+                  border = border,
+                  modifier = Modifier.fillMaxWidth()
+              ) {
+                  Column(Modifier.padding(12.dp)) {
+                      when (item.type) {
+                          "header" -> Text(item.text, color = parseHexColor(item.textColor, AccentCyan), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                          "webview" -> {
+                              Row(verticalAlignment = Alignment.CenterVertically) {
+                                  Icon(Icons.Default.Language, null, tint = AccentCyan, modifier = Modifier.size(20.dp))
+                                  Spacer(Modifier.width(8.dp))
+                                  Column {
+                                      Text("WebView Engine (JS + Back Nav)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                      Text(item.url.ifBlank { "https://google.com" }, color = AccentCyan, fontSize = 11.sp)
+                                  }
+                              }
+                              Spacer(Modifier.height(36.dp))
+                              Text("Live webpage renders here on device", color = TextMuted, fontSize = 11.sp)
+                          }
+                          "button" -> {
+                              Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                  Text(item.text, color = parseHexColor(item.textColor, Color.White), fontWeight = FontWeight.Bold)
+                              }
+                          }
+                          "http_api" -> {
+                              Text("HTTP GET: ${item.text}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                              Text(item.url, color = Color(0xFFBAE6FD), fontSize = 11.sp)
+                          }
+                          "storage" -> {
+                              Text("Local Storage: ${item.text}", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                              Text("[ Save ]  [ Load ] -> SharedPreferences", color = AccentGreen, fontSize = 11.sp)
+                          }
+                          "card" -> {
+                              Text(item.text, color = parseHexColor(item.textColor, Color.White), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                              if (item.subText.isNotBlank()) Text(item.subText, color = TextMuted, fontSize = 12.sp)
+                          }
+                          "switch" -> {
+                              Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                  Text(item.text, color = Color.White, modifier = Modifier.weight(1f))
+                                  Switch(checked = true, onCheckedChange = null)
+                              }
+                          }
+                          else -> Text(item.text, color = parseHexColor(item.textColor, Color.White), fontSize = 14.sp)
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun ComponentInspector(
+              item: CanvasItem,
+              canMoveUp: Boolean,
+              canMoveDown: Boolean,
+              onUpdate: (CanvasItem) -> Unit,
+              onMoveUp: () -> Unit,
+              onMoveDown: () -> Unit,
+              onDelete: () -> Unit
+          ) {
+              Card(
+                  colors = CardDefaults.cardColors(containerColor = CardDark),
+                  shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                  border = BorderStroke(1.dp, Color(0xFF1E293B)),
+                  modifier = Modifier.fillMaxWidth()
+              ) {
+                  Column(Modifier.padding(12.dp)) {
+                      Row(verticalAlignment = Alignment.CenterVertically) {
+                          Text("Edit: ${item.id} (${item.type})", fontWeight = FontWeight.Bold, color = AccentCyan, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                          IconButton(onClick = onMoveUp, enabled = canMoveUp, modifier = Modifier.size(32.dp)) {
+                              Icon(Icons.Default.KeyboardArrowUp, "Up", tint = Color.White)
+                          }
+                          IconButton(onClick = onMoveDown, enabled = canMoveDown, modifier = Modifier.size(32.dp)) {
+                              Icon(Icons.Default.KeyboardArrowDown, "Down", tint = Color.White)
+                          }
+                          IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                              Icon(Icons.Default.Delete, "Delete", tint = AccentRed)
+                          }
+                      }
+
+                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          OutlinedTextField(
+                              value = item.text,
+                              onValueChange = { onUpdate(item.copy(text = it)) },
+                              label = { Text("Text / Label") },
+                              singleLine = true,
+                              modifier = Modifier.weight(1f)
+                          )
+                          if (item.type == "webview" || item.type == "http_api") {
+                              OutlinedTextField(
+                                  value = item.url,
+                                  onValueChange = { onUpdate(item.copy(url = it)) },
+                                  label = { Text("URL") },
+                                  singleLine = true,
+                                  modifier = Modifier.weight(1f)
+                              )
+                          } else if (item.type == "button") {
+                              OutlinedTextField(
+                                  value = item.logicPayload,
+                                  onValueChange = { onUpdate(item.copy(logicPayload = it)) },
+                                  label = { Text("Action Message / URL") },
+                                  singleLine = true,
+                                  modifier = Modifier.weight(1f)
+                              )
+                          }
+                      }
+
+                      if (item.type == "button") {
+                          Spacer(Modifier.height(6.dp))
+                          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                              listOf("toast" to "Toast", "dialog" to "Dialog", "open_url" to "Open URL").forEach { (act, lbl) ->
+                                  FilterChip(
+                                      selected = item.logicAction == act,
+                                      onClick = { onUpdate(item.copy(logicAction = act)) },
+                                      label = { Text(lbl, fontSize = 11.sp) }
+                                  )
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload zx IDE APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zx-IDE-SDK35-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
